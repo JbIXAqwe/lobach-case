@@ -145,4 +145,3 @@ def test_currency_filter(agent, tmp_path):
 def test_invalid_result(status):
     with pytest.raises(ValueError):
         build_chart({"status": status})
-

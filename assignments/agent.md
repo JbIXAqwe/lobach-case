@@ -1,10 +1,10 @@
 # Агентское ядро
 
-Ветка `feature/jbixa`, ответственный `JbIXAqwe`.
+Ветка `develop`, ответственный `JbIXAqwe`.
 
 **AGENT-01 выполнена.** В `agent/contracts.py` закреплены структуры запроса, результата, уточнения и ошибок, интерфейсы данных и истории и формат трассировки. Следующие задачи — AGENT-02 и AGENT-03. [Контракт](https://github.com/JbIXAqwe/lobach-case/pull/1)
 
-Актуальные статусы и зависимости ведём в [общем TASKS.md](https://github.com/JbIXAqwe/lobach-case/blob/develop/TASKS.md).
+Актуальные статусы и зависимости ведём в [общем TASKS.md](../TASKS.md).
 
 ## AGENT-02 — LLM-адаптер и управляющий цикл
 
