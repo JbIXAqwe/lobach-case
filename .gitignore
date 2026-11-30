@@ -9,3 +9,9 @@ __pycache__/
 # Vim temporary files
 *.swp
 *.swo
+# Vim temporary files
+*.swp
+*.swo
+*.swn
+*~
+
