@@ -247,7 +247,8 @@ class DeepSeekAdapterTests(unittest.TestCase):
     request = PlanningInput('Покажи активы', (), (), (), ())
 
     def test_chat_payload_uses_json_mode_and_environment_settings(self):
-        with patch.dict('os.environ', {'DEEPSEEK_API_KEY': 'env-key', 'DEEPSEEK_MODEL': 'deepseek-v4-pro'}):
+        with patch.dict('os.environ', {'DEEPSEEK_API_KEY': 'env-key', 'DEEPSEEK_MODEL': 'deepseek-v4-pro',
+                                       'DEEPSEEK_BASE_URL': ''}):
             adapter = DeepSeekAdapter()
         with patch('agent.llm.http.client.HTTPSConnection') as connect:
             connection = connect.return_value
@@ -271,6 +272,42 @@ class DeepSeekAdapterTests(unittest.TestCase):
         self.assertNotIn('env-key', kwargs['body'].decode())
         self.assertEqual(result.decision.fields, ('period',))
         self.assertEqual(result.usage.output_tokens, 24)
+
+    def test_tokenlavka_uses_its_host_path_and_model(self):
+        with patch.dict('os.environ', {'DEEPSEEK_API_KEY': 'test-token', 'DEEPSEEK_MODEL': 'deepseek-v4.1-flash',
+                                       'DEEPSEEK_BASE_URL': 'https://tokenlavka.com/v1/'}):
+            adapter = DeepSeekAdapter()
+        with patch('agent.llm.http.client.HTTPSConnection') as connect:
+            connection = connect.return_value
+            connection.sock.fileno.return_value = 1
+            response = connection.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.read1.side_effect = [json.dumps(completion({
+                'kind': 'clarification', 'fields': ['period'], 'plan': plan('trend', []),
+            })).encode(), b'']
+            result = adapter.plan(self.request, deadline=monotonic() + 5)
+
+        self.assertEqual(connect.call_args.args, ('tokenlavka.com',))
+        args, kwargs = connection.request.call_args
+        self.assertEqual(args, ('POST', '/v1/chat/completions'))
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer test-token')
+        body = json.loads(kwargs['body'])
+        self.assertEqual(body['model'], 'deepseek-v4.1-flash')
+        self.assertEqual(body['response_format'], {'type': 'json_object'})
+        self.assertNotIn('thinking', body)
+        self.assertEqual(result.decision.fields, ('period',))
+        self.assertEqual(result.usage.input_tokens, 70)
+
+    def test_invalid_base_urls_are_rejected_before_using_the_key(self):
+        for url in ('http://example.test/v1', 'https://user@example.test/v1',
+                    'https://example.test/v1?query=1', 'https://example.test/v1#fragment'):
+            with self.subTest(url=url), patch('agent.llm.http.client.HTTPSConnection') as connect:
+                adapter = DeepSeekAdapter(api_key='test-token', base_url=url)
+                with self.assertRaises(ModelError) as error:
+                    adapter.plan(self.request, deadline=monotonic() + 5)
+                self.assertEqual(error.exception.code, 'model_unavailable')
+                self.assertEqual(error.exception.usage.calls, 0)
+                connect.assert_not_called()
 
     def test_empty_key_makes_no_network_request(self):
         with patch('agent.llm.http.client.HTTPSConnection') as connect, self.assertRaises(ModelError) as error:

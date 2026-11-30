@@ -49,6 +49,17 @@ py -3 -X utf8 -m agent --check
 
 Пример диалога — «Покажи динамику активов за 2026», затем «Только RUB». DeepSeek получает вопрос, логический каталог и контекст, возвращает план в JSON. Ядро проверяет план и считает строки через SQLite на чтение. Тесты подставляют ответы провайдера и выполняют реальный SQL локально. [Формат DeepSeek JSON Output](https://api-docs.deepseek.com/guides/json_mode/)
 
+### Подключение через TokenLavka
+
+В PowerShell 7 задай адрес шлюза, модель и ключ TokenLavka. Те же переменные действуют для веб-чата, запущенного из этого окна. [Параметры TokenLavka](https://tokenlavka.com/help)
+
+```powershell
+$env:DEEPSEEK_BASE_URL = 'https://tokenlavka.com/v1'
+$env:DEEPSEEK_MODEL = 'deepseek-v4.1-flash'
+$env:DEEPSEEK_API_KEY = Read-Host -MaskInput 'Ключ TokenLavka'
+py -3 -X utf8 -m agent --check
+```
+
 ## Выгрузка отчёта
 
 Экспорт берёт строки и единицы из `report`, даты и фактически применённые фильтры из `trace.plan`. Для XLSX и PDF установи `requirements-export.txt`. CSV запускается без дополнительных зависимостей. Пример в PowerShell 7 после настройки DeepSeek:
