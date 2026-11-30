@@ -24,7 +24,7 @@
 
 Ниже указано, что ещё нужно завершить. Реализации и материалы, готовые в персональных ветках, перечислены отдельно.
 
-- [ ] **AGENT-02 · `JbIXAqwe`** — адаптер DeepSeek и управляющий цикл реализованы и проверены на тестовых ответах. Осталось выполнить контрольный запрос с настоящим ключом и вынести [PR №4](https://github.com/JbIXAqwe/lobach-case/pull/4) на ревью.
+- [ ] **AGENT-02 · `JbIXAqwe`** — адаптер DeepSeek и управляющий цикл в `develop`, проверки с тестовыми ответами пройдены. Осталось выполнить контрольный запрос с настоящим ключом. [PR №4](https://github.com/JbIXAqwe/lobach-case/pull/4)
 - [ ] **DATA-02 · `divanpo`** — сделать карточку и словарь набора, каталог метрик и авторизованный доступ на чтение. После AGENT-01 и DATA-01.
 - [ ] **CHAT-01 · `divanpo`** — предварительный веб-чат работает с консольным прототипом. Остаётся подключить новое ядро через AGENT-01 и проверить сквозной сценарий. [PR №2](https://github.com/JbIXAqwe/lobach-case/pull/2)
 - [ ] **CHAT-02 · `divanpo`** — хранить историю и состояние по пользователю и чату. После входа в новый сеанс уточнение продолжает нужный диалог. После AGENT-01.
@@ -41,6 +41,7 @@
 ## Сделано
 
 - [x] **AGENT-01 · `JbIXAqwe`** — закреплён контракт ядра, чата, данных и истории. Проверки форматов ответа и фактических фильтров выполняются командой `python -m unittest discover -s tests -v`. [PR №1](https://github.com/JbIXAqwe/lobach-case/pull/1)
+- [x] **AGENT-03 · `JbIXAqwe`** — в `develop` добавлены и проверены на SQLite три разрешённых SQL-шаблона, фильтры и трассировка. Общий прогон выполняется в QA-01. [PR №4](https://github.com/JbIXAqwe/lobach-case/pull/4)
 - [x] **BASE-01** — создан консольный прототип со сравнением, динамикой, структурой и трассировкой SQL. [Коммит](https://github.com/JbIXAqwe/lobach-case/commit/cfab566f268abb5f68da1147da94a8324216ec7e)
 - [x] **BASE-02** — добавлен генератор синтетических данных и пройдены 20 проверок консольной версии. [Тесты](tests/test_agent.py)
 - [x] **TEAM-01** — созданы общая и персональные ветки, добавлены контекст проекта, архитектура и журнал прогресса. [Коммит](https://github.com/JbIXAqwe/lobach-case/commit/d0a12a851093d663283fdb1496cdfc6c359db7e8)
@@ -48,7 +49,6 @@
 ## Готово в персональных ветках
 
 - [x] **DATA-01 · `divanpo`** — импорт XLSX и диагностика структуры, типов, пропусков и дубликатов. Изменения ждут слияния. [PR №2](https://github.com/JbIXAqwe/lobach-case/pull/2)
-- [x] **AGENT-03 · `JbIXAqwe`** — реализованы и проверены на SQLite три разрешённых SQL-шаблона, фильтры и трассировка. Изменения в черновике PR, общий прогон выполняется в QA-01. [PR №4](https://github.com/JbIXAqwe/lobach-case/pull/4)
 - [x] **Подготовка QA-01 · `aleksander-ladilov`** — составлена матрица из 12 расчётов, 4 уточнений и 4 отказов. [Матрица](https://github.com/JbIXAqwe/lobach-case/blob/feature/aleksander-ladilov/QA_ACCEPTANCE_MATRIX.md)
 - [x] **Материалы DOC-01 · `ThePumpkinUS`** — подготовлены BRD и C4 для ревью. [BRD](https://github.com/JbIXAqwe/lobach-case/blob/feature/thepumpkinus/BRD.md), [C4](https://github.com/JbIXAqwe/lobach-case/blob/feature/thepumpkinus/C4.md)
 - [x] **Подготовка PILOT-01 · `ThePumpkinUS`** — составлены методика, форма замеров и инструкция. [Протокол](https://github.com/JbIXAqwe/lobach-case/blob/feature/thepumpkinus/PILOT.md)
