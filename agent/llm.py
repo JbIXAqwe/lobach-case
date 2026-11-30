@@ -139,9 +139,10 @@ class DeepSeekAdapter:
                 decision = _decode_decision(choice['message']['content'])
                 if not isinstance(decision, UnsupportedRequest):
                     explicit = explicit_balance_decision(request)
-                    if isinstance(decision, ClarificationNeeded) and explicit is not None:
-                        decision = explicit
-                    elif isinstance(explicit, ClarificationNeeded):
+                    if explicit is not None:
+                        if (isinstance(decision, AnalysisPlan) and isinstance(explicit, AnalysisPlan)
+                                and (decision.scenario, decision.metric_id) != (explicit.scenario, explicit.metric_id)):
+                            raise PortError('invalid_plan')
                         decision = explicit
         except (TimeoutError, OSError, http.client.HTTPException, PortError, ValueError,
                 KeyError, IndexError, TypeError, AttributeError, RecursionError) as error:

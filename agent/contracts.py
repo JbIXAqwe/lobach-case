@@ -8,7 +8,7 @@ owns the end-to-end time budget and validates every model decision.
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from sqlite3 import Connection
 from typing import Literal, Protocol, TypeAlias
@@ -16,7 +16,8 @@ from typing import Literal, Protocol, TypeAlias
 
 Scalar: TypeAlias = str | int | float | bool | None
 Scenario: TypeAlias = Literal['comparison', 'trend', 'structure']
-ColumnKind: TypeAlias = Literal['text', 'integer', 'real', 'boolean', 'date', 'month']
+ColumnKind: TypeAlias = Literal['text', 'integer', 'real', 'boolean', 'date', 'datetime', 'month']
+TIME_KINDS = ('date', 'datetime', 'month')
 PlanField: TypeAlias = Literal['scenario', 'metric', 'time_field', 'period', 'dimension', 'filter']
 FailureCode: TypeAlias = Literal[
     'not_found', 'invalid_input', 'invalid_data', 'dataset_changed', 'unknown_metric',
@@ -115,8 +116,9 @@ class DatasetCatalog:
 class AnalysisPlan:
     """Proposed parameters using catalog IDs. Missing values support clarification.
 
-    Execution requires a confirmed metric and time field, two distinct periods
+    Time-based execution requires a confirmed time field and two distinct periods
     for comparison, or one period for trend or structure. Trend groups by month.
+    A structure of data without a time field uses all available records.
     Structure requires a confirmed dimension. Fixed metric filters also apply.
     """
 
@@ -134,7 +136,7 @@ class AppliedPlan:
 
     scenario: Scenario
     metric_id: str
-    time_field_id: str
+    time_field_id: str | None
     periods: tuple[Period, ...]
     dimension_id: str | None
     filters: tuple[Filter, ...]
@@ -142,9 +144,13 @@ class AppliedPlan:
     @classmethod
     def from_analysis(cls, plan: AnalysisPlan, metric: MetricSpec) -> AppliedPlan:
         """Combine fixed and requested filters as AND predicates for the query."""
-        if plan.scenario is None or plan.time_field_id is None or plan.metric_id != metric.option.id:
-            raise ValueError('An applied plan requires a scenario, a time field, and the selected catalog metric')
+        if plan.scenario is None or plan.metric_id != metric.option.id:
+            raise ValueError('An applied plan requires a scenario and the selected catalog metric')
         period_count = 2 if plan.scenario == 'comparison' else 1
+        if plan.time_field_id is None:
+            if plan.scenario != 'structure':
+                raise ValueError('This scenario requires a time field')
+            period_count = 0
         if len(plan.periods) != period_count or len(set(plan.periods)) != period_count:
             raise ValueError('The applied plan must have distinct periods for its scenario')
         if plan.scenario == 'structure' and plan.dimension_id is None:
@@ -261,6 +267,7 @@ class Report:
     unit: str
     columns: tuple[ReportColumn, ...]
     rows: tuple[dict[str, Scalar], ...]
+    missing_month_ranges: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         column_keys = {column.key for column in self.columns}
@@ -297,6 +304,13 @@ class FailureResponse:
 AgentResponse: TypeAlias = ReportResponse | ClarificationResponse | FailureResponse
 
 
+def with_saved_trace(response: AgentResponse, elapsed_ms: int) -> AgentResponse:
+    trace = response.trace
+    return replace(response, trace=replace(
+        trace, elapsed_ms=trace.elapsed_ms + elapsed_ms, steps=(*trace.steps, TraceStep('save', 'ok', elapsed_ms)),
+    ))
+
+
 class PortError(RuntimeError):
     """An expected port failure. The agent maps its code to a user-facing message."""
 
@@ -330,6 +344,10 @@ class ConversationStore(Protocol):
 
     def load(self, user_id: str, conversation_id: str, *, deadline: float) -> ConversationState:
         """An empty authorized chat starts at revision zero."""
+        ...
+
+    def find_turn(self, user_id: str, request: AgentRequest, *, deadline: float) -> AgentResponse | None:
+        """Return a stored response for the same request, or raise conflict on ID reuse."""
         ...
 
     def save_turn(

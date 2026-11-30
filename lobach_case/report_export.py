@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from agent.contracts import Period, ReportResponse, Scalar
+from agent.sql import missing_month_ranges
 
 ExportFormat = Literal['csv', 'xlsx', 'pdf']
 FORMATS = ('csv', 'xlsx', 'pdf')
@@ -35,6 +36,21 @@ def format_period(item: dict) -> str:
     return period.start if period.start == last else f'{period.start} — {last}'
 
 
+def trend_gap_ranges(report: dict) -> tuple[tuple[str, str], ...]:
+    """Find months between observations that have no calculated value."""
+    if report.get('scenario') != 'trend':
+        return ()
+    return report.get('missing_month_ranges') or missing_month_ranges(row['label'] for row in report['rows'])
+
+
+def trend_gap_message(report: dict) -> str:
+    ranges = trend_gap_ranges(report)
+    if not ranges:
+        return ''
+    labels = (first if first == last else f'{first} — {last}' for first, last in ranges)
+    return 'В ряду есть месяцы без данных — ' + ', '.join(labels) + '.'
+
+
 def _export_data(response: ReportResponse | dict) -> _ExportData:
     payload = asdict(response) if isinstance(response, ReportResponse) else response
     if not isinstance(payload, dict) or payload.get('status') != 'ok':
@@ -52,10 +68,14 @@ def _export_data(response: ReportResponse | dict) -> _ExportData:
             raise ValueError('Строка не совпадает с колонками отчёта.')
         rows = tuple(tuple(row[key] for key in keys) for row in records)
         periods = tuple(format_period(period) for period in plan['periods'])
+        if not periods and report.get('scenario') == 'structure' and plan.get('time_field_id') is None:
+            periods = ('Весь доступный набор',)
         metadata = [('Метрика', report['metric']), ('Единицы', report['unit'])]
         if trace.get('source'):
             metadata.append(('Источник', trace['source']))
         metadata.extend(('Период', label) for label in periods)
+        if gap_message := trend_gap_message(report):
+            metadata.append(('Полнота ряда', gap_message))
         filters = plan['filters']
         if filters:
             metadata.extend((f"Фильтр · {item['field_id']}", item['value']) for item in filters)

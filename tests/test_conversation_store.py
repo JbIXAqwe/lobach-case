@@ -46,11 +46,12 @@ class ConversationStoreTests(unittest.TestCase):
 
     def test_reopen_and_resume_clarification_with_typed_report(self):
         self.assertEqual(self.store.load('alice', self.chat, deadline=deadline()), ConversationState())
-        self.save()
+        saved_clarification = self.save()
         reopened = SQLiteConversationStore(self.path)
         state = reopened.load('alice', self.chat, deadline=deadline())
         self.assertEqual(state, replace(self.state, revision=1))
-        self.assertEqual(reopened.history('alice', self.chat, deadline=deadline())[0].response, self.response)
+        self.assertEqual(reopened.history('alice', self.chat, deadline=deadline())[0].response, saved_clarification)
+        self.assertEqual(saved_clarification.trace.steps[-1].stage, 'save')
         plan = replace(state.pending_plan, periods=(Period('2026-01-01', '2027-01-01'),),
                        filters=(Filter('currency', 'RUB'),))
         applied = AppliedPlan('trend', 'assets', 'period', plan.periods, None,
@@ -62,10 +63,12 @@ class ConversationStoreTests(unittest.TestCase):
             AgentTrace('turn-2', 12, self.dataset, 'Учебный набор', applied,
                        ReadQuery('SELECT 1', ('RUB',)), 'SUM', 1,
                        (TraceStep('sql', 'ok', 1),), ModelUsage(1, 4, 20, 10)))
-        reopened.save_turn('alice', request, response,
-                           state=replace(state, pending_plan=None, previous_plan=plan), deadline=deadline())
+        saved_report = reopened.save_turn('alice', request, response,
+                                          state=replace(state, pending_plan=None, previous_plan=plan),
+                                          deadline=deadline())
         again = SQLiteConversationStore(self.path)
-        self.assertEqual(again.history('alice', self.chat, deadline=deadline())[1].response, response)
+        self.assertEqual(again.history('alice', self.chat, deadline=deadline())[1].response, saved_report)
+        self.assertEqual([step.stage for step in saved_report.trace.steps], ['sql', 'save'])
         self.assertIsInstance(again.history('alice', self.chat, deadline=deadline())[1].response.trace.plan, AppliedPlan)
         self.assertEqual(again.load('alice', self.chat, deadline=deadline()).previous_plan, plan)
         self.assertEqual(again.load('alice', self.chat, deadline=deadline()).revision, 2)
@@ -82,11 +85,13 @@ class ConversationStoreTests(unittest.TestCase):
             self.assert_code('not_found', fn, 'alice', 'missing', deadline=deadline())
         self.assert_code('not_found', self.store.save_turn, 'bob', self.request, self.response,
                          state=self.state, deadline=deadline())
+        self.assert_code('not_found', self.store.find_turn, 'bob', self.request, deadline=deadline())
 
     def test_retry_same_input_returns_original_response(self):
-        self.save()
+        original = self.save()
         changed = replace(self.response, message='Новый ответ')
-        self.assertEqual(self.save(response=changed), self.response)
+        self.assertEqual(self.save(response=changed), original)
+        self.assertEqual(self.store.find_turn('alice', self.request, deadline=deadline()), original)
         self.assertEqual(len(self.store.history('alice', self.chat, deadline=deadline())), 1)
         self.assertEqual(self.store.load('alice', self.chat, deadline=deadline()).revision, 1)
         self.assert_code('conflict', self.save, request=replace(self.request, question='Другой вопрос'))
@@ -107,8 +112,8 @@ class ConversationStoreTests(unittest.TestCase):
 
     def test_failures_and_deadline(self):
         failure = FailureResponse('refused', 'unsupported_request', 'Отказ', self.response.trace)
-        self.save(response=failure)
-        self.assertEqual(self.store.history('alice', self.chat, deadline=deadline())[0].response, failure)
+        saved = self.save(response=failure)
+        self.assertEqual(self.store.history('alice', self.chat, deadline=deadline())[0].response, saved)
         self.assert_code('deadline_exceeded', self.store.load, 'alice', self.chat, deadline=monotonic()-1)
         self.assert_code('deadline_exceeded', self.save, deadline=monotonic()-1)
 

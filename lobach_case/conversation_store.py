@@ -15,7 +15,7 @@ from agent.contracts import (
     AgentRequest, AgentResponse, AgentTrace, AnalysisPlan, AppliedPlan,
     ClarificationResponse, ConversationState, DatasetRef, FailureResponse, Filter,
     ModelUsage, Option, Period, PortError, ReadQuery, Report, ReportColumn,
-    ReportResponse, TraceStep,
+    ReportResponse, TraceStep, with_saved_trace,
 )
 
 # Explicit whitelist; no pickle, imports from stored strings, or executable objects.
@@ -210,24 +210,39 @@ class SQLiteConversationStore:
             _remaining(deadline)
             return turns
 
+    @staticmethod
+    def _find_turn(db, request: AgentRequest) -> AgentResponse | None:
+        existing = db.execute('SELECT request,response FROM turns WHERE chat_id=? AND turn_id=?',
+                              (request.conversation_id, request.turn_id)).fetchone()
+        if existing is None:
+            return None
+        if _load(existing['request'], AgentRequest) != request:
+            raise PortError('conflict')
+        return _load(existing['response'], _RESPONSES)
+
+    def find_turn(self, user_id: str, request: AgentRequest, *, deadline: float) -> AgentResponse | None:
+        with self._connect(deadline) as db:
+            self._lookup(db, user_id, request.conversation_id)
+            response = self._find_turn(db, request)
+            _remaining(deadline)
+            return response
+
     def save_turn(self, user_id: str, request: AgentRequest, response: AgentResponse, *,
                   state: ConversationState, deadline: float) -> AgentResponse:
+        started = monotonic()
         with self._connect(deadline) as db, db:
             db.execute('BEGIN IMMEDIATE')
             chat = self._lookup(db, user_id, request.conversation_id)
-            existing = db.execute('SELECT request,response FROM turns WHERE chat_id=? AND turn_id=?',
-                                  (request.conversation_id, request.turn_id)).fetchone()
-            if existing is not None:
-                if _load(existing['request'], AgentRequest) != request:
-                    raise PortError('conflict')
-                stored = _load(existing['response'], _RESPONSES)
+            stored = self._find_turn(db, request)
+            if stored is not None:
                 _remaining(deadline)
                 return stored
             if chat['revision'] != state.revision:
                 raise PortError('conflict')
             if (not request.turn_id.strip() or not isinstance(response, _RESPONSES)
                     or response.trace.turn_id != request.turn_id
-                    or (state.dataset is not None and state.dataset.id != request.dataset_id)):
+                    or (state.dataset is not None and state.dataset.id != request.dataset_id
+                        and not (isinstance(response, FailureResponse) and response.trace.dataset is None))):
                 raise PortError('invalid_input')
             updated = replace(state, revision=state.revision + 1)
             try:
@@ -241,5 +256,8 @@ class SQLiteConversationStore:
                 title = ' '.join(request.question.split())[:60] or title
             db.execute('UPDATE chats SET revision=?,state=?,title=? WHERE id=? AND owner=?',
                        (updated.revision, payload[2], title, request.conversation_id, user_id))
+            response = with_saved_trace(response, int((monotonic() - started) * 1000))
+            db.execute('UPDATE turns SET response=? WHERE chat_id=? AND turn_id=?',
+                       (_dump(response), request.conversation_id, request.turn_id))
             _remaining(deadline)
         return response

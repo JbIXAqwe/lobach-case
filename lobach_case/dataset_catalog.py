@@ -186,12 +186,16 @@ class SQLiteDataGateway:
         catalog = (read_catalog(json.loads(row['definition'])) if row['definition']
                    else DatasetCatalog(ref, row['label'], 'balances', FIELDS, METRICS))
         dictionary = json.loads(row['dictionary'])
+        profile = json.loads(row['profile']) if row['profile'] else {}
+        timestamps = {column['name'] for column in profile.get('columns', ()) if column['type'] == 'datetime'}
 
         def option(kind, original):
             return replace(original, **dictionary.get(kind + ':' + original.id, {}))
 
         return replace(catalog, ref=ref,
-                       fields=tuple(replace(f, option=option('field', f.option)) for f in catalog.fields),
+                       fields=tuple(replace(f, option=option('field', f.option),
+                                            kind='datetime' if f.column in timestamps else f.kind)
+                                    for f in catalog.fields),
                        metrics=tuple(replace(m, option=option('metric', m.option)) for m in catalog.metrics))
 
     def get_catalog(self, user_id: str, dataset_id: str, *, deadline: float) -> DatasetCatalog:

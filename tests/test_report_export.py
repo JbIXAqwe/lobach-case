@@ -43,6 +43,16 @@ class ReportExportTests(unittest.TestCase):
         output = export_report(replace(response, report=report), 'csv').decode('utf-8-sig')
         self.assertEqual(list(csv.reader(StringIO(output)))[-1], ["'=1+1", '-42'])
 
+    def test_export_labels_an_internal_gap_without_inventing_a_missing_row(self):
+        response = calculated_response()
+        report = replace(response.report, rows=(
+            response.report.rows[0], {'label': '2026-04', 'value': 1400},
+        ))
+        output = export_report(replace(response, report=report), 'csv').decode('utf-8-sig')
+        rows = list(csv.reader(StringIO(output)))
+        self.assertIn(['Полнота ряда', 'В ряду есть месяцы без данных — 2026-02 — 2026-03.'], rows)
+        self.assertEqual(rows[-2:], [['2026-01', '1200'], ['2026-04', '1400']])
+
     @unittest.skipUnless(find_spec('openpyxl'), 'install requirements-export.txt for XLSX verification')
     def test_xlsx_preserves_numbers_and_stores_formula_like_labels_as_text(self):
         from openpyxl import load_workbook

@@ -105,11 +105,38 @@ def test_vovan_demo_shows_calculated_report_and_handles_a_new_question(tmp_path,
     app.chat_input[0].set_value('Сравни активы за 2026-01 и 2026-06').run()
     selector = next(widget for widget in app.selectbox if widget.label == 'Ответ для трассировки')
     selector.select_index(1).run()
-    assert any('нет в словаре' in element.value for element in app.text)
+    assert 'нет в словаре' in app.error[0].value
     assert any('Отказ' in section.proto.body for section in app.get('html'))
     selector = next(widget for widget in app.selectbox if widget.label == 'Ответ для трассировки')
     selector.select_index(3).run()
-    assert any('два периода' in element.value for element in app.text)
+    assert 'два периода' in app.warning[0].value
+    assert not app.get('plotly_chart')
+
+    app.chat_input[0].set_value('Динамика пассивов за 2026').run()
+    assert any('1\u202f975 млн ₽' in section.proto.body for section in app.get('html'))
+    selector = next(widget for widget in app.selectbox if widget.label == 'Ответ для трассировки')
+    selector.select_index(1).run()
+    assert any('2\u202f750 млн ₽' in section.proto.body for section in app.get('html'))
+    assert 'WITH periods' in app.code[0].value
+
+    next(button for button in app.button if button.label == 'Новый диалог').click().run()
+    with patch.object(SQLiteConversationStore, 'save_turn', side_effect=PortError('history_unavailable')):
+        app.chat_input[0].set_value('Динамика активов за 2026').run()
+    assert not app.exception
+    assert 'Не удалось сохранить' in app.error[0].value
+    assert any('Динамика активов за 2026' in section.proto.body for section in app.get('html'))
+    assert app.code
+    app.chat_input[0].set_value('Динамика активов за 2026').run()
+    assert not app.exception and not app.error
+
+
+def test_vovan_preserves_precision_in_report_numbers():
+    pytest.importorskip('streamlit')
+    from lobach_case.vovan_ui import _number
+
+    assert _number(9007199254740993) == '9\u202f007\u202f199\u202f254\u202f740\u202f993'
+    assert _number(0.004) == '0,004'
+    assert _number(-1200.25) == '-1\u202f200,25'
 
 
 def test_vovan_stops_on_a_corrupted_owned_dataset(tmp_path, monkeypatch):

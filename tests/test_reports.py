@@ -1,5 +1,7 @@
 
+from contextlib import closing
 from dataclasses import replace
+from sqlite3 import connect
 
 import pytest
 
@@ -59,6 +61,18 @@ def test_trend(agent):
     assert table["value"].tolist() == expected
     assert chart.data[0].type == "scatter"
     assert list(chart.data[0].y) == expected
+
+def test_trend_shows_a_gap_without_adding_a_value_to_the_table(agent, tmp_path):
+    with closing(connect(agent.database)) as db, db:
+        db.execute("DELETE FROM balances WHERE period = '2026-03'")
+    result = agent.ask('Динамика активов за 2026')
+    chart = build_chart(result)
+    assert chart.data[0].x[2] == '2026-03'
+    assert chart.data[0].y[2] is None
+    assert chart.data[0].connectgaps is False
+    assert '2026-03' not in build_table(result)['label'].tolist()
+    report = save_report(result, tmp_path / 'gap.html').read_text(encoding='utf-8')
+    assert 'В ряду есть месяцы без данных — 2026-03.' in report
 
 
 def test_structure(agent):

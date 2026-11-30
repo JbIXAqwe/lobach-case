@@ -2,13 +2,14 @@
 
 import math
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from time import monotonic
 
 from .contracts import (
     AnalysisPlan, AppliedPlan, ClarificationNeeded, ColumnKind, DatasetCatalog, FieldSpec,
-    MetricSpec, Period, PlanField, PortError, ReadQuery, Report, ReportColumn, Scalar,
+    MetricSpec, Period, PlanField, PortError, ReadQuery, Report, ReportColumn, Scalar, TIME_KINDS,
 )
 
 MAX_REPORT_ROWS = 1000
@@ -32,7 +33,7 @@ def prepare_report(
         raise PortError('invalid_plan')
     fields = {field.option.id: field for field in catalog.fields}
     metrics = {metric.option.id: metric for metric in catalog.metrics}
-    time_fields = tuple(field for field in catalog.fields if field.kind in ('date', 'month'))
+    time_fields = tuple(field for field in catalog.fields if field.kind in TIME_KINDS)
     if draft.time_field_id is None and len(time_fields) == 1:
         draft = replace(draft, time_field_id=time_fields[0].option.id)
 
@@ -61,12 +62,13 @@ def prepare_report(
         missing.append('scenario')
     if metric is None:
         missing.append('metric')
-    if not time_fields:
+    if not time_fields and (draft.scenario not in (None, 'structure') or draft.periods):
         raise PortError('invalid_data')
-    if time_field is None:
-        missing.append('time_field')
-    if len(set(draft.periods)) < required_periods:
-        missing.append('period')
+    if time_fields:
+        if time_field is None:
+            missing.append('time_field')
+        if len(set(draft.periods)) < required_periods:
+            missing.append('period')
     if draft.scenario == 'structure' and dimension is None:
         missing.append('dimension')
     if missing:
@@ -99,6 +101,8 @@ def _valid_value(kind: ColumnKind, value: Scalar) -> bool:
     try:
         if kind == 'month':
             return date.fromisoformat(f'{value}-01').isoformat()[:7] == value
+        if kind == 'datetime':
+            return datetime.fromisoformat(value).isoformat() == value
         return kind == 'date' and date.fromisoformat(value).isoformat() == value
     except ValueError:
         return False
@@ -134,9 +138,25 @@ def _period_label(period: Period) -> str:
     return f'[{period.start}, {period.end_exclusive})'
 
 
+def missing_month_ranges(labels: Iterable[Scalar]) -> tuple[tuple[str, str], ...]:
+    """Report gaps between observed month buckets without filling in values."""
+    try:
+        dates = [date.fromisoformat(f'{label}-01') for label in labels]
+    except ValueError:
+        return ()
+    indices = sorted({(month.year - 1) * 12 + month.month - 1 for month in dates})
+
+    def label(index: int) -> str:
+        year, month = divmod(index, 12)
+        return f'{year + 1:04d}-{month + 1:02d}'
+
+    return tuple((label(left + 1), label(right - 1))
+                 for left, right in zip(indices, indices[1:]) if right - left > 1)
+
+
 def _compile(
     catalog: DatasetCatalog, fields: dict[str, FieldSpec], metric: MetricSpec, plan: AppliedPlan,
-    time_field: FieldSpec, dimension: FieldSpec | None,
+    time_field: FieldSpec | None, dimension: FieldSpec | None,
 ) -> PreparedReport:
     checks = []
     if metric.aggregation == 'sum':
@@ -153,13 +173,13 @@ def _compile(
     if metric.time_semantics not in ('flow', 'snapshot'):
         raise PortError('invalid_data')
     table = _identifier(catalog.table)
-    time_column = f't.{_identifier(time_field.column)}'
+    time_column = f't.{_identifier(time_field.column)}' if time_field else None
     conditions = [f't.{_identifier(fields[item.field_id].column)} = ?' for item in plan.filters]
     snapshot = metric.time_semantics == 'snapshot'
     bounds = [
         _bounds(period, time_field.kind, single_snapshot=snapshot and plan.scenario != 'trend')
         for period in plan.periods
-    ]
+    ] if time_field else []
     prefix = ''
     if plan.scenario == 'comparison':
         prefix = 'WITH periods(position, label, begin_on, end_before) AS (VALUES (1, ?, ?, ?), (2, ?, ?, ?)) '
@@ -179,17 +199,19 @@ def _compile(
         else:
             label = f'substr({time_column}, 1, 7)'
             label_kind = 'month'
-            if snapshot and time_field.kind == 'date':
+            if snapshot and time_field.kind in ('date', 'datetime'):
                 checks.append(f'COUNT(DISTINCT {time_column}) = 1')
         source = f'main.{table} AS t'
         grouping = label
-        conditions.extend((f'{time_column} >= ?', f'{time_column} < ?'))
-        parameters = tuple(item.value for item in plan.filters) + bounds[0]
+        if bounds:
+            conditions.extend((f'{time_column} >= ?', f'{time_column} < ?'))
+        parameters = tuple(item.value for item in plan.filters) + (bounds[0] if bounds else ())
     order = 'value DESC, label' if plan.scenario == 'structure' else grouping
     extra = f", ({' AND '.join(checks)}) AS valid_group" if checks else ''
+    where = f' WHERE {" AND ".join(conditions)}' if conditions else ''
     sql = (
         f'{prefix}SELECT {label} AS label, {formula} AS value{extra} '
-        f'FROM {source} WHERE {" AND ".join(conditions)} '
+        f'FROM {source}{where} '
         f'GROUP BY {grouping} ORDER BY {order} LIMIT ?'
     )
     return PreparedReport(plan, ReadQuery(sql, parameters + (MAX_REPORT_ROWS + 1,)), formula,
@@ -248,8 +270,10 @@ def execute_report(db: sqlite3.Connection, prepared: PreparedReport, *, deadline
         records.append({'label': label, 'value': value})
     label_name = 'Категория' if prepared.plan.scenario == 'structure' else 'Период'
     value_kind = 'real' if any(type(row['value']) is float for row in records) else 'integer'
+    gaps = missing_month_ranges(row['label'] for row in records) if prepared.plan.scenario == 'trend' else ()
     return Report(
         scenario=prepared.plan.scenario, metric=prepared.metric.option.label, unit=prepared.metric.unit,
         columns=(ReportColumn('label', label_name, prepared.label_kind),
                  ReportColumn('value', prepared.metric.option.label, value_kind)), rows=tuple(records),
+        missing_month_ranges=gaps,
     )

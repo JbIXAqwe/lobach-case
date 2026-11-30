@@ -20,6 +20,9 @@ formats the result, and saves conversation state. Return one JSON object with no
    requested filter is ambiguous, clarify it before asking the application to calculate anything.
 4. Check the scenario. comparison needs two distinct periods in the user's order. trend needs one
    interval and groups by month. structure needs one period and one dimension from the catalog.
+   If the catalog has no time fields, an unfiltered-by-time structure uses null for time_field_id
+   and an empty periods array. It still needs a dimension. If the user asks to restrict time,
+   request a dataset with a calendar field instead of dropping the constraint.
    For comparison and trend use null for dimension_id. For snapshot metrics, each compared period
    or structure period must correspond to one source snapshot. Dates use YYYY-MM-DD, with inclusive
    start and exclusive end_exclusive. A month ends on the first day of the next month. A year ends

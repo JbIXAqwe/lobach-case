@@ -1,5 +1,6 @@
 """Adapt the existing rule-based planner to the chat contract for offline demos."""
 
+from dataclasses import replace
 from time import monotonic
 
 from agent.contracts import (
@@ -7,7 +8,7 @@ from agent.contracts import (
     PortError, UnsupportedRequest,
 )
 
-from .agent import RequestIssue, interpret, missing_detail
+from .agent import CURRENCY_NAMES, FILTER_REPLY, RequestIssue, interpret, missing_detail, normalize_question
 from .data import Plan
 
 
@@ -53,6 +54,25 @@ def _compatible_context(plan: AnalysisPlan | None) -> Plan | None:
     return None
 
 
+def _currency_refinement(request: PlanningInput) -> AnalysisPlan | None:
+    context = request.pending_plan or request.previous_plan
+    reply = FILTER_REPLY.fullmatch(normalize_question(request.question))
+    if context is None or reply is None or 'currency' not in {field.id for field in request.filter_fields}:
+        return None
+    currency = CURRENCY_NAMES.get(reply['currency'])
+    if currency is None:
+        return None
+    filters = tuple(item for item in context.filters if item.field_id != 'currency')
+    return replace(context, filters=(*filters, Filter('currency', currency)))
+
+
+def _clarify_currency(draft: Plan) -> ClarificationNeeded:
+    result = _decision(draft)
+    if isinstance(result, ClarificationNeeded):
+        return ClarificationNeeded((*result.fields, 'filter'), result.draft)
+    return ClarificationNeeded(('filter',), result)
+
+
 def explicit_balance_decision(request: PlanningInput) -> AnalysisPlan | ClarificationNeeded | None:
     """Resolve the exact balance grammar when the catalog and context fit it."""
     if ({metric.option.id for metric in request.metrics if metric.time_semantics == 'snapshot'}
@@ -61,12 +81,14 @@ def explicit_balance_decision(request: PlanningInput) -> AnalysisPlan | Clarific
             or tuple(field.id for field in request.dimensions) != ('currency',)
             or 'currency' not in {field.id for field in request.filter_fields}):
         return None
+    if refinement := _currency_refinement(request):
+        return refinement
     pending = _compatible_context(request.pending_plan)
     previous = _compatible_context(request.previous_plan) if request.pending_plan is None else None
     try:
         explicit = interpret(request.question, pending, previous)
-    except RequestIssue:
-        return None
+    except RequestIssue as issue:
+        return _clarify_currency(issue.draft) if issue.draft is not None else None
     return _decision(explicit)
 
 
@@ -75,12 +97,16 @@ class LocalPlanner:
         if monotonic() >= deadline:
             raise PortError('deadline_exceeded')
         usage = ModelUsage()
+        if refinement := _currency_refinement(request):
+            return PlanningResult(refinement, usage)
         try:
             plan = interpret(request.question, _legacy(request.pending_plan), _legacy(request.previous_plan))
         except RequestIssue as issue:
             if issue.status == 'refused':
                 code = 'unknown_metric' if str(issue).startswith('Метрика отсутствует') else 'unsupported_request'
                 return PlanningResult(UnsupportedRequest(code), usage)
+            if issue.draft is not None:
+                return PlanningResult(_clarify_currency(issue.draft), usage)
             draft = request.pending_plan or request.previous_plan
             fields = ('filter',) if draft is not None and 'валюту фильтра' in str(issue) else ('scenario', 'metric', 'period')
             return PlanningResult(ClarificationNeeded(fields, draft or AnalysisPlan()), usage)

@@ -11,7 +11,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 
 from agent.contracts import ReportResponse
-from .report_export import format_period
+from .report_export import format_period, trend_gap_message, trend_gap_ranges
 
 SCENARIO_NAMES = {
     "comparison": "Сравнение периодов",
@@ -120,6 +120,11 @@ def build_chart(result: ReportResponse | dict) -> go.Figure:
             title=title,
             labels=labels,
         )
+        gaps = trend_gap_ranges(report)
+        if gaps:
+            observed = zip(table["label"], table["value"], strict=True)
+            points = sorted((*observed, *((start, None) for start, _ in gaps)))
+            figure.update_traces(x=[x for x, _ in points], y=[y for _, y in points], connectgaps=False)
 
     else:
         figure = px.pie(
@@ -225,13 +230,15 @@ def render_report(result: ReportResponse | dict) -> str:
     trace_data = result.get("trace", {})
     plan = trace_data.get("plan")
     if isinstance(plan, dict) and "periods" in plan and "filters" in plan:
-        periods = ", ".join(format_period(period) for period in plan["periods"])
+        periods = ", ".join(format_period(period) for period in plan["periods"]) or "Весь доступный набор"
         filters = ", ".join(f"{item['field_id']} = {item['value']}" for item in plan["filters"]) or "Без фильтров"
     else:
         periods = ", ".join(report["periods"])
         filters = report["currency"] or "Все валюты"
 
     title = escape(f"{scenario}: {metric}")
+    gap_message = trend_gap_message(report)
+    coverage = f'<p>{escape(gap_message)}</p>' if gap_message else ''
 
     table = table.rename(
         columns={
@@ -344,6 +351,7 @@ def render_report(result: ReportResponse | dict) -> str:
         <p>Запрошенный период: {escape(periods)}</p>
         <p>Фильтр: {escape(filters)}</p>
         <p>Единицы: {escape(unit)}</p>
+        {coverage}
 
         <h2>Краткое резюме</h2>
         <p>{escape(summarize_report(result))}</p>

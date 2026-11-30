@@ -99,7 +99,7 @@ class DeepSeekAgentTests(unittest.TestCase):
         self.assertEqual(explicit.trace.llm.calls, 1)
         for index, (question, answer, missing, values) in enumerate([
             ('Динамика за 2026', 'Пассивы', 'metric', [1400, 1515, 1630, 1745, 1860, 1975]),
-            ('Сравни пассивы за 2026-01', '2026-01 и 2026-06', 'period', [1400, 1975]),
+            ('Сравни пассивы за 2026-01', '2026-06', 'period', [1400, 1975]),
             ('Структура активов', 'За 2026-05', 'period', [1600, 720, 280]),
         ]):
             with self.subTest(question=question):
@@ -108,6 +108,15 @@ class DeepSeekAgentTests(unittest.TestCase):
                 self.assertIsNone(pending.trace.query)
                 final = self.ask(answer, turn=f'answer-{index}')
                 self.assertEqual([row['value'] for row in final.report.rows], values)
+
+    def test_preserves_explicit_currency_when_deepseek_omits_it_from_a_complete_plan(self):
+        self.provider.return_value = completion({'kind': 'plan', 'plan': plan('trend', [
+            period('2026-01-01', '2027-01-01'),
+        ])})
+        result = self.ask('Динамика активов за 2026, только RUB')
+        self.assertEqual(result.status, 'ok')
+        self.assertEqual(result.report.rows[0]['value'], 1200)
+        self.assertEqual(result.trace.plan.filters, (Filter('metric', 'assets'), Filter('currency', 'RUB')))
 
     def test_structure_and_missing_period(self):
         self.provider.side_effect = [
@@ -252,7 +261,7 @@ class DeepSeekCheckTests(unittest.TestCase):
         wrong = completion({'kind': 'plan', 'plan': plan('comparison', periods, metric='liabilities')})
         no_usage = {key: value for key, value in good.items() if key != 'usage'}
 
-        for payload, expected in ((good, 0), (wrong, 1), (no_usage, 1)):
+        for payload, expected, status in ((good, 0, 'ok'), (wrong, 1, 'error'), (no_usage, 1, 'ok')):
             with self.subTest(expected=expected, payload=payload), \
                     patch.dict('os.environ', {'DEEPSEEK_API_KEY': 'test-key'}), \
                     patch('sys.argv', ['agent', '--check']), \
@@ -261,7 +270,7 @@ class DeepSeekCheckTests(unittest.TestCase):
                 self.assertEqual(main(), expected)
                 provider.assert_called_once()
                 self.assertEqual(provider.call_args.args[0].question, CHECK_QUESTION)
-                self.assertEqual(json.loads(output.getvalue())['status'], 'ok')
+                self.assertEqual(json.loads(output.getvalue())['status'], status)
 
 
 class DeepSeekAdapterTests(unittest.TestCase):

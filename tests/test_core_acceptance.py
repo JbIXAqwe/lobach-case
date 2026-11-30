@@ -3,10 +3,11 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from time import monotonic, perf_counter
+from unittest.mock import patch
 
 import pytest
 
-from agent.contracts import AgentRequest
+from agent.contracts import AgentRequest, AnalysisPlan, ModelUsage, Period, PlanningResult, PortError
 from agent.service import BankDataAgent
 from lobach_case.conversation_store import SQLiteConversationStore
 from lobach_case.dataset_catalog import SQLiteDataGateway
@@ -82,6 +83,77 @@ def test_clarification_does_not_run_sql(chat, question, field, answer, labels, v
     assert result.trace.query is None
     assert _matches(_ask(chat, answer, 'two'), labels, values)
 
+def test_single_month_reply_extends_the_pending_comparison(chat):
+    pending = _ask(chat, 'Сравни пассивы за 2026-01')
+    assert 'пришлите второй' in pending.message
+    duplicate = _ask(chat, '2026-01', 'duplicate-month')
+    assert duplicate.status == 'clarification'
+    assert duplicate.trace.query is None
+    assert _matches(_ask(chat, '2026-06', 'second-month'), (MONTHS[0], MONTHS[5]), (1400, 1975))
+
+
+def test_refusal_clears_an_older_pending_report(chat):
+    pending = _ask(chat, 'Динамика активов')
+    assert pending.message == 'За какой год или интервал показать динамику?'
+    assert _ask(chat, 'Динамика прибыли за 2026', 'refused').status == 'refused'
+    reply = _ask(chat, 'За 2026', 'reply')
+    assert reply.status == 'clarification'
+    assert reply.trace.query is None
+    structure = _ask(chat, 'Структура активов', 'structure')
+    assert structure.message == 'За какой месяц или период показать структуру?'
+
+
+def test_currency_change_preserves_a_custom_interval(chat):
+    agent, *_ = chat
+    period = Period('2026-03-01', '2026-06-01')
+    draft = AnalysisPlan('trend', 'assets', 'period', (period,))
+    with patch.object(agent._model, 'plan', return_value=PlanningResult(draft, ModelUsage())):
+        assert _ask(chat, 'Динамика активов с марта по май 2026').status == 'ok'
+    filtered = _ask(chat, 'Только USD', 'usd')
+    assert _matches(filtered, MONTHS[2:5], (660, 690, 720))
+    assert filtered.trace.plan.periods == (period,)
+
+
+def test_unknown_currency_keeps_the_rest_of_the_request(chat):
+    answer = _ask(chat, 'Динамика активов за 2026, только GBP')
+    assert answer.fields == ('filter',)
+    assert 'RUB' in answer.message
+    assert answer.trace.query is None
+    assert _matches(_ask(chat, 'Только RUB', 'currency'), MONTHS, (1200, 1300, 1400, 1500, 1600, 1700))
+
+
+def test_retry_returns_the_saved_turn_without_calling_the_planner_again(chat):
+    agent, *_ = chat
+    question = 'Сравни активы за 2026-01 и 2026-06'
+    with patch.object(agent._model, 'plan', wraps=agent._model.plan) as plan:
+        first = _ask(chat, question)
+        assert _ask(chat, question) == first
+        assert _ask(chat, 'Динамика активов за 2026').code == 'conflict'
+        plan.assert_called_once()
+    assert first.trace.steps[-1].stage == 'save'
+
+
+def test_catalog_error_is_saved_without_exposing_a_previous_result(chat):
+    agent, conversation, _, gateway = chat
+    question = 'Динамика активов за 2026'
+    assert _ask(chat, question).status == 'ok'
+    with patch.object(gateway, 'get_catalog', side_effect=PortError('not_found')):
+        replay = _ask(chat, question)
+        denied = _ask(chat, question, 'denied')
+    assert replay.code == denied.code == 'not_found'
+    assert denied.trace.dataset is None and denied.trace.query is None
+    assert [step.stage for step in denied.trace.steps] == ['context', 'catalog', 'save']
+    assert agent._history.history('qa', conversation.conversation_id, deadline=monotonic() + 5)[-1].response == denied
+
+
+def test_unmapped_sqlite_error_from_the_reader_is_reported(chat):
+    *_, gateway = chat
+    with patch.object(gateway, 'open_reader', side_effect=sqlite3.OperationalError('no such table')):
+        response = _ask(chat, 'Динамика активов за 2026')
+    assert response.code == 'query_failed'
+    assert ('sql', 'error') in [(step.stage, step.status) for step in response.trace.steps]
+    assert response.trace.query is None
+
 
 @pytest.mark.parametrize(('question', 'code'), REFUSALS)
 def test_out_of_scope_requests_stop_before_sql(chat, question, code):
@@ -96,6 +168,15 @@ def test_incomplete_source_returns_diagnostic_without_a_result(chat):
     result = _ask(chat, 'Динамика активов за 2026')
     assert result.status == 'error' and result.code == 'invalid_data'
     assert result.trace.query is None
+
+def test_whole_missing_month_is_recorded_without_a_synthetic_value(chat):
+    _, _, dataset, gateway = chat
+    with closing(sqlite3.connect(gateway.root / f'{dataset.id}.sqlite3')) as db, db:
+        db.execute('DELETE FROM balances WHERE period = ?', ('2026-03',))
+    result = _ask(chat, 'Динамика активов за 2026')
+    assert result.status == 'ok'
+    assert result.report.missing_month_ranges == (('2026-03', '2026-03'),)
+    assert [row['label'] for row in result.report.rows] == [month for month in MONTHS if month != '2026-03']
 
 
 def _remove_balance_row(database):

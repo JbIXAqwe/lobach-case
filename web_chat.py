@@ -15,7 +15,7 @@ from agent.service import BankDataAgent
 from lobach_case.conversation_store import SQLiteConversationStore
 from lobach_case.dataset_catalog import SQLiteDataGateway
 from lobach_case.local_planner import LocalPlanner
-from lobach_case.report_export import format_period
+from lobach_case.report_export import format_period, trend_gap_message
 from lobach_case.reports import build_chart, render_report, summarize_report
 from lobach_case.xlsx_import import MAX_FILE_BYTES
 
@@ -90,9 +90,11 @@ def render_response(response):
     if status == 'ok':
         report = response['report']
         st.text(f"{report['metric']} · {report['unit']}")
+        if gap_message := trend_gap_message(report):
+            st.warning(gap_message)
         st.text(summarize_report(response))
         plan = trace['plan']
-        periods = ', '.join(format_period(p) for p in plan['periods'])
+        periods = ', '.join(format_period(p) for p in plan['periods']) or 'Весь доступный набор'
         st.text(f'Периоды · {periods}')
         if plan['filters']:
             filters = ', '.join(f"{f['field_id']} = {f['value']}" for f in plan['filters'])

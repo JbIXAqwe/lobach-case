@@ -3,6 +3,7 @@
 import os
 import sqlite3
 from dataclasses import asdict
+from decimal import Decimal
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,10 +16,10 @@ from streamlit import runtime
 from agent.contracts import AgentRequest, ReportResponse
 from agent.llm import DeepSeekAdapter
 from agent.service import BankDataAgent
-from lobach_case.conversation_store import SQLiteConversationStore
+from lobach_case.conversation_store import SQLiteConversationStore, StoredTurn
 from lobach_case.dataset_catalog import SQLiteDataGateway
 from lobach_case.local_planner import LocalPlanner
-from lobach_case.report_export import export_report, format_period
+from lobach_case.report_export import export_report, format_period, trend_gap_message
 from lobach_case.reports import build_chart, summarize_report
 
 
@@ -84,10 +85,15 @@ def _dataset_label(card):
 
 
 def _number(value):
-    if type(value) in (int, float):
-        pattern = ',.2f' if isinstance(value, float) and not value.is_integer() else ',.0f'
-        return format(value, pattern).replace(',', '\u202f').replace('.', ',')
-    return str(value) if value is not None else '—'
+    if type(value) is int:
+        number = format(value, ',d')
+    elif type(value) is float:
+        number = format(Decimal(str(value)), ',f')
+        if '.' in number:
+            number = number.rstrip('0').rstrip('.')
+    else:
+        return str(value) if value is not None else '—'
+    return number.replace(',', '\u202f').replace('.', ',')
 
 
 def _month(period):
@@ -146,6 +152,8 @@ def _report(response):
             st.html(f'<h2>{escape(_title(report))}</h2><p class="v-muted">'
                     f'{escape(" · ".join(filter(None, (description, unit))))}</p>')
             _export(response)
+        if gap_message := trend_gap_message(asdict(report)):
+            st.warning(gap_message)
         if period_chart:
             growth_badge = ''
             if len(values) > 1 and values[0] and (growth := _growth(values[0], values[-1])) is not None:
@@ -223,6 +231,8 @@ def _trace(response, catalog, dataset, labels):
         fields.extend((field_labels.get(item.field_id, item.field_id), _number(item.value)) for item in plan.filters)
         if plan.periods:
             fields.append(('Период', ' · '.join(format_period(asdict(p)) for p in plan.periods)))
+        elif response.status == 'ok' and plan.time_field_id is None:
+            fields.append(('Период', 'Весь доступный набор'))
         if plan.scenario:
             fields.append(('Группировка', {'trend': 'По месяцам', 'comparison': 'По периодам'}.get(
                 plan.scenario, field_labels.get(plan.dimension_id, plan.dimension_id or '—'))))
@@ -319,6 +329,13 @@ def render(history, gateway, *, login, import_upload, render_import, render_dict
     st.session_state.setdefault('v_page', 'chats')
     page = st.session_state.v_page
     turns = history.history(user, chat_id, deadline=_deadline())
+    recent_key = f'v-returned-turn-{user}-{chat_id}'
+    unsaved = st.session_state.get(recent_key)
+    if unsaved and any(turn.request.turn_id == unsaved.request.turn_id for turn in turns):
+        del st.session_state[recent_key]
+        unsaved = None
+    if unsaved:
+        turns = (*turns, unsaved)
     datasets = {card.ref.id: card for card in gateway.list_datasets(user, deadline=_deadline())}
     labels = {key: _dataset_label(card) for key, card in datasets.items()}
     last = turns[-1] if turns else None
@@ -330,12 +347,23 @@ def render(history, gateway, *, login, import_upload, render_import, render_dict
     preferred = st.session_state.get(dataset_key, last.request.dataset_id if last else None)
     dataset_id = preferred if preferred in datasets else next(iter(datasets), None)
     dataset = datasets.get(dataset_id)
-    response = last.response if last else None
+    active_turn = last
 
     with st.container(key='v-grid'):
         nav, center, right = st.columns([226, 860, 354], gap=None)
         with nav, st.container(key='v-rail'):
             _rail(history, user, chats, chat_id, dataset, len(datasets), guest)
+        trace_panel = right.container(key='v-trace')
+        with trace_panel:
+            if page == 'chats' and len(turns) > 1:
+                earlier = {turn.request.turn_id: turn for turn in reversed(turns[:-1])}
+                with st.expander('История ответов'):
+                    choice = st.selectbox('Ответ для трассировки', ('', *earlier),
+                                          format_func=lambda key: earlier[key].request.question if key else 'Последний ответ',
+                                          key=f'v-trace-history-{chat_id}-{last.request.turn_id}')
+                    if choice:
+                        active_turn = earlier[choice]
+        response = active_turn.response if active_turn else None
         with center, st.container(key='v-main'):
             breadcrumb = {'chats': 'Диалоги', 'data': 'Наборы данных', 'reports': 'Отчёты'}[page]
             with st.container(key='v-breadcrumb', horizontal=True, vertical_alignment='center'):
@@ -385,12 +413,18 @@ def render(history, gateway, *, login, import_upload, render_import, render_dict
                             subtitle = _title(response.report)
                     st.html('<h1>Анализ портфеля</h1>'
                             f'<p class="v-subtitle">{escape(subtitle or "Задайте вопрос о выбранном наборе")}</p>')
-                    for turn in turns[-2:]:
+                    visible_turns = turns[-2:]
+                    if active_turn is not last:
+                        st.caption('Просмотр ответа из истории')
+                        visible_turns = (active_turn,)
+                    for turn in visible_turns:
                         st.html(f'<div class="v-user"><span><b>Вы</b> {escape(turn.request.question)}</span></div>')
                     if isinstance(response, ReportResponse):
                         _report(response)
                     elif response:
                         (st.warning if response.status == 'clarification' else st.error)(response.message)
+                    if unsaved is not None and active_turn is unsaved:
+                        st.caption('Ответ доступен до конца сеанса. Вопрос можно отправить снова.')
             if page == 'chats':
                 with st.container(key='v-compose'):
                     question = st.chat_input('Задайте вопрос о данных…', key='v-question',
@@ -399,20 +433,11 @@ def render(history, gateway, *, login, import_upload, render_import, render_dict
                     online = bool(os.getenv('DEEPSEEK_API_KEY', '').strip())
                     request = AgentRequest(chat_id, uuid4().hex, dataset_id, question.strip())
                     with st.spinner('Готовим ответ…'):
-                        BankDataAgent(DeepSeekAdapter() if online else LocalPlanner(), gateway, history).ask(
+                        result = BankDataAgent(DeepSeekAdapter() if online else LocalPlanner(), gateway, history).ask(
                             request, user_id=user)
+                    st.session_state[recent_key] = StoredTurn(request, result)
                     st.rerun()
-        with right, st.container(key='v-trace'):
-            if page == 'chats' and len(turns) > 1:
-                earlier = {turn.request.turn_id: turn for turn in reversed(turns[:-1])}
-                with st.expander('История ответов'):
-                    choice = st.selectbox('Ответ для трассировки', ('', *earlier),
-                                          format_func=lambda key: earlier[key].request.question if key else 'Последний ответ',
-                                          key=f'v-trace-history-{chat_id}-{last.request.turn_id}')
-                    if choice:
-                        response = earlier[choice].response
-                        if not isinstance(response, ReportResponse):
-                            st.text(response.message)
+        with trace_panel:
             ref = response.trace.dataset if response else None
             source_card = datasets.get(ref.id) if ref else None
             catalog = gateway.get_catalog(user, ref.id, deadline=_deadline()) if source_card and source_card.ref == ref else None

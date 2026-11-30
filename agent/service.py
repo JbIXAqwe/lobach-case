@@ -2,12 +2,13 @@
 
 from contextlib import contextmanager
 from dataclasses import replace
+from sqlite3 import Error as SQLiteError
 from time import monotonic
 
 from .contracts import (
     AgentRequest, AgentResponse, AgentTrace, AnalysisPlan, AppliedPlan, ClarificationNeeded, ClarificationResponse,
     ConversationStore, DataGateway, FailureResponse, ModelAdapter, ModelUsage,
-    PlanningInput, PortError, ReportResponse, TraceStep, UnsupportedRequest,
+    PlanningInput, PortError, ReportResponse, TIME_KINDS, TraceStep, UnsupportedRequest,
 )
 from .llm import ModelError
 from .sql import execute_report, prepare_report
@@ -17,9 +18,14 @@ _QUESTIONS = {
     'scenario': 'Какой отчёт нужен: сравнение, динамика или структура?',
     'metric': 'Какой показатель нужно рассчитать?',
     'time_field': 'Какое поле использовать для определения периода?',
-    'period': 'За какой период нужен отчёт? Для сравнения укажите два периода.',
+    'period': 'За какой период нужен отчёт?',
     'dimension': 'В каком разрезе показать структуру?',
     'filter': 'Какой фильтр нужно применить?',
+}
+_PERIOD_QUESTIONS = {
+    'comparison': 'Какие два периода сравнить? Если один уже указан, пришлите второй.',
+    'trend': 'За какой год или интервал показать динамику?',
+    'structure': 'За какой месяц или период показать структуру?',
 }
 _ERROR_MESSAGES = {
     'not_found': 'Набор данных или диалог не найден.',
@@ -95,20 +101,23 @@ class BankDataAgent:
                 user_id, request.conversation_id, request.turn_id, request.dataset_id, request.question
             )) or len(request.question) > 4000:
                 raise PortError('invalid_input')
+            with _step(steps, 'context', deadline):
+                state = self._history.load(user_id, request.conversation_id, deadline=deadline)
             with _step(steps, 'catalog', deadline):
                 catalog = self._data.get_catalog(user_id, request.dataset_id, deadline=deadline)
                 if catalog.ref.id != request.dataset_id:
                     catalog = None
                     raise PortError('not_found')
-            with _step(steps, 'context', deadline):
-                state = self._history.load(user_id, request.conversation_id, deadline=deadline)
-                if state.dataset != catalog.ref:
-                    state = replace(state, dataset=catalog.ref, previous_plan=None, pending_plan=None)
+            replay = getattr(self._history, 'find_turn', None)
+            if replay is not None and (saved := replay(user_id, request, deadline=deadline)) is not None:
+                return saved
+            if state.dataset != catalog.ref:
+                state = replace(state, dataset=catalog.ref, previous_plan=None, pending_plan=None)
 
             with _step(steps, 'plan', deadline):
                 result = self._model.plan(PlanningInput(
                     question=request.question, metrics=catalog.metrics,
-                    time_fields=tuple(field.option for field in catalog.fields if field.kind in ('month', 'date')),
+                    time_fields=tuple(field.option for field in catalog.fields if field.kind in TIME_KINDS),
                     dimensions=tuple(field.option for field in catalog.fields if field.groupable),
                     filter_fields=tuple(field.option for field in catalog.fields if field.filterable),
                     previous_plan=state.previous_plan, pending_plan=state.pending_plan,
@@ -117,6 +126,8 @@ class BankDataAgent:
                 decision = result.decision
 
             if isinstance(decision, UnsupportedRequest):
+                if state.pending_plan is not None:
+                    state = replace(state, pending_plan=None)
                 raise PortError(decision.code)
             with _step(steps, 'validate', deadline):
                 if isinstance(decision, ClarificationNeeded):
@@ -136,7 +147,10 @@ class BankDataAgent:
                     plan = prepared.plan
 
             if isinstance(prepared, ClarificationNeeded):
-                message = ' '.join(_QUESTIONS[name] for name in prepared.fields)
+                questions = {**_QUESTIONS, 'period': _PERIOD_QUESTIONS.get(prepared.draft.scenario, _QUESTIONS['period'])}
+                if tuple(field.option.id for field in catalog.fields if field.filterable) == ('currency',):
+                    questions['filter'] = 'Какую валюту использовать? Доступны RUB, USD и EUR.'
+                message = ' '.join(questions[name] for name in prepared.fields)
                 response = ClarificationResponse(message, prepared.fields, trace())
             else:
                 with _step(steps, 'sql', deadline):
@@ -147,9 +161,11 @@ class BankDataAgent:
                     row_count = len(report.rows)
                     state = replace(state, previous_plan=decision, pending_plan=None)
                 response = ReportResponse(report, trace())
-        except PortError as error:
+        except (PortError, SQLiteError) as error:
             if isinstance(error, ModelError):
                 usage = error.usage
+            if isinstance(error, SQLiteError):
+                error = PortError('deadline_exceeded' if monotonic() >= deadline else 'query_failed')
             if error.code == 'no_data' and state is not None and isinstance(plan, AppliedPlan):
                 state = replace(state, pending_plan=decision)
             response = _failure(error, trace())
@@ -158,6 +174,8 @@ class BankDataAgent:
             return response
         try:
             with _step(steps, 'save', deadline):
-                return self._history.save_turn(user_id, request, response, state=state, deadline=deadline)
+                saved = self._history.save_turn(user_id, request, response, state=state, deadline=deadline)
+                # A failed catalog authorization cannot expose a previously stored report.
+                return response if catalog is None and saved.trace.dataset is not None else saved
         except PortError as error:
             return _failure(error, trace())

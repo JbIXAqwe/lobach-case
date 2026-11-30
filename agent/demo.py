@@ -9,7 +9,7 @@ from time import monotonic
 
 from .contracts import (
     AgentRequest, AgentResponse, ConversationState, DatasetCatalog, DatasetRef, FieldSpec,
-    Filter, MetricSpec, Option, PortError,
+    Filter, MetricSpec, Option, PortError, with_saved_trace,
 )
 
 DEMO_DATASET = DatasetRef('demo', '1')
@@ -69,23 +69,37 @@ class DemoConversationStore:
                 raise PortError('deadline_exceeded')
             return self._states.get((user_id, conversation_id), ConversationState())
 
+    def _find_turn(self, user_id: str, request: AgentRequest) -> AgentResponse | None:
+        previous = self._turns.get((user_id, request.conversation_id, request.turn_id))
+        if previous is None:
+            return None
+        if previous[0] != request:
+            raise PortError('conflict')
+        return previous[1]
+
+    def find_turn(self, user_id: str, request: AgentRequest, *, deadline: float) -> AgentResponse | None:
+        with self._lock:
+            if monotonic() >= deadline:
+                raise PortError('deadline_exceeded')
+            return self._find_turn(user_id, request)
+
     def save_turn(
         self, user_id: str, request: AgentRequest, response: AgentResponse, *,
         state: ConversationState, deadline: float,
     ) -> AgentResponse:
         chat = (user_id, request.conversation_id)
         key = (*chat, request.turn_id)
+        started = monotonic()
         with self._lock:
             if monotonic() >= deadline:
                 raise PortError('deadline_exceeded')
-            previous = self._turns.get(key)
+            previous = self._find_turn(user_id, request)
             if previous is not None:
-                if previous[0] != request:
-                    raise PortError('conflict')
-                return previous[1]
+                return previous
             current = self._states.get(chat, ConversationState())
             if current.revision != state.revision:
                 raise PortError('conflict')
             self._states[chat] = replace(state, revision=state.revision + 1)
+            response = with_saved_trace(response, int((monotonic() - started) * 1000))
             self._turns[key] = (request, response)
             return response

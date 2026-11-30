@@ -34,13 +34,18 @@ RESTRICTED_ACTION = re.compile(
 
 
 class RequestIssue(Exception):
-    def __init__(self, status: str, message: str):
+    def __init__(self, status: str, message: str, draft: Plan | None = None):
         super().__init__(message)
         self.status = status
+        self.draft = draft
+
+
+def normalize_question(question: str) -> str:
+    return ' '.join(question.lower().replace('ё', 'е').split()).rstrip(' .?!')
 
 
 def interpret(question: str, pending: Plan | None, previous: Plan | None) -> Plan:
-    normalized = ' '.join(question.lower().replace('ё', 'е').split()).rstrip(' .?!')
+    normalized = normalize_question(question)
     if RESTRICTED_ACTION.search(normalized):
         raise RequestIssue('refused', 'Доступны только отчеты на чтение. Изменение данных и запуск кода запрещены.')
 
@@ -55,6 +60,12 @@ def interpret(question: str, pending: Plan | None, previous: Plan | None) -> Pla
     period_reply = PERIOD_REPLY.fullmatch(normalized)
     if pending and period_reply:
         periods = tuple(period for period in period_reply.groups() if period)
+        if (pending.scenario == 'comparison' and len(pending.periods) == len(periods) == 1
+                and re.fullmatch(MONTH, pending.periods[0])):
+            if re.fullmatch(MONTH, periods[0]):
+                periods = tuple(dict.fromkeys((*pending.periods, *periods)))
+            else:
+                periods = pending.periods
         return replace(pending, periods=periods)
 
     if pending and normalized in METRIC_NAMES:
@@ -64,8 +75,6 @@ def interpret(question: str, pending: Plan | None, previous: Plan | None) -> Pla
     requested_currency = None
     if inline_filter:
         requested_currency = CURRENCY_NAMES.get(inline_filter['currency'])
-        if requested_currency is None:
-            raise RequestIssue('clarification', 'Укажите валюту фильтра (RUB, USD или EUR).')
         normalized = inline_filter['question']
 
     for scenario, pattern in QUESTIONS.items():
@@ -76,7 +85,10 @@ def interpret(question: str, pending: Plan | None, previous: Plan | None) -> Pla
             if parts['metric'] and not metric:
                 raise RequestIssue('refused', 'Метрика отсутствует в словаре. Доступны активы и пассивы.')
             periods = tuple(period for key in ('period', 'second') if (period := parts.get(key)))
-            return Plan(scenario, metric, periods, requested_currency)
+            draft = Plan(scenario, metric, periods, requested_currency)
+            if inline_filter and requested_currency is None:
+                raise RequestIssue('clarification', 'Укажите валюту фильтра (RUB, USD или EUR).', draft)
+            return draft
 
     raise RequestIssue('clarification', 'Какой отчет нужен: сравнение, динамика или структура по валютам? Укажите метрику и период.')
 
@@ -107,6 +119,10 @@ class AgentSession:
         try:
             report = self._report(question, trace)
         except RequestIssue as issue:
+            if issue.status == 'refused':
+                self.pending = None
+            elif issue.draft is not None:
+                self.pending = issue.draft
             report = {'status': issue.status, 'message': str(issue)}
         trace['elapsed_ms'] = round((perf_counter() - started) * 1000, 2)
         return {**report, 'trace': trace}

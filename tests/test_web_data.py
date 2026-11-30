@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
 from sqlite3 import DatabaseError
@@ -85,6 +85,38 @@ def test_broken_workbooks_do_not_publish_a_dataset(tmp_path):
     assert upload['status'] == 'error'
     assert upload['duplicate_count'] == upload['missing_count'] == 1
     assert gateway.list_datasets(owner, deadline=deadline) == ()
+
+def test_imported_timestamps_and_structure_without_a_calendar_can_be_queried(tmp_path):
+    gateway = SQLiteDataGateway(tmp_path / 'data')
+    owner = uuid4().hex
+    deadline = monotonic() + 10
+    timestamp_file = tmp_path / 'timestamps.xlsx'
+    timestamp_file.write_bytes(_xlsx(('Время', 'Сумма'),
+                                     (datetime(2026, 1, 5, 9), 10),
+                                     (datetime(2026, 2, 1, 12), 20)))
+    timestamps = gateway.import_dataset(owner, timestamp_file, balances=False, deadline=deadline)
+    catalog = gateway.get_catalog(owner, timestamps['dataset_id'], deadline=deadline)
+    assert catalog.fields[0].kind == 'datetime'
+    prepared = prepare_report(catalog, AnalysisPlan(
+        scenario='trend', metric_id='sum_field_2', periods=(Period('2026-01-01', '2026-03-01'),),
+    ))
+    with gateway.open_reader(owner, catalog.ref, deadline=deadline) as reader:
+        assert execute_report(reader, prepared, deadline=deadline).rows == (
+            {'label': '2026-01', 'value': 10}, {'label': '2026-02', 'value': 20},
+        )
+
+    department_file = tmp_path / 'departments.xlsx'
+    department_file.write_bytes(_xlsx(('Отдел', 'Сумма'), ('Север', 10), ('Юг', 20), ('Север', 30)))
+    departments = gateway.import_dataset(owner, department_file, balances=False, deadline=deadline)
+    catalog = gateway.get_catalog(owner, departments['dataset_id'], deadline=deadline)
+    prepared = prepare_report(catalog, AnalysisPlan(
+        scenario='structure', metric_id='row_count', dimension_id='field_1',
+    ))
+    assert prepared.plan.time_field_id is None and prepared.plan.periods == ()
+    with gateway.open_reader(owner, catalog.ref, deadline=deadline) as reader:
+        assert execute_report(reader, prepared, deadline=deadline).rows == (
+            {'label': 'Север', 'value': 2}, {'label': 'Юг', 'value': 1},
+        )
 
 
 def test_web_upload_and_dictionary_editor(tmp_path, monkeypatch):

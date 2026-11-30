@@ -5,7 +5,7 @@ from dataclasses import replace
 from agent.contracts import DatasetCatalog, DatasetRef, FieldSpec, Filter, MetricSpec, Option, PortError
 
 
-_KINDS = {'integer': 'integer', 'number': 'real', 'date': 'date', 'datetime': 'text',
+_KINDS = {'integer': 'integer', 'number': 'real', 'date': 'date', 'datetime': 'datetime',
           'text': 'text', 'boolean': 'boolean'}
 
 
