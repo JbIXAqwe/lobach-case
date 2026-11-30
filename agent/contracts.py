@@ -1,4 +1,4 @@
-"""AGENT-01 draft for integrating the chat, agent, data catalog and history.
+"""AGENT-01 contracts for integrating the chat, agent, data catalog and history.
 
 The application supplies a trusted user ID separately from the chat request.
 Adapters honor the caller's absolute monotonic deadline in seconds. The agent
@@ -129,6 +129,38 @@ class AnalysisPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class AppliedPlan:
+    """The complete plan passed to the SQL compiler and recorded in the trace."""
+
+    scenario: Scenario
+    metric_id: str
+    time_field_id: str
+    periods: tuple[Period, ...]
+    dimension_id: str | None
+    filters: tuple[Filter, ...]
+
+    @classmethod
+    def from_analysis(cls, plan: AnalysisPlan, metric: MetricSpec) -> AppliedPlan:
+        """Combine fixed and requested filters as AND predicates for the query."""
+        if plan.scenario is None or plan.time_field_id is None or plan.metric_id != metric.option.id:
+            raise ValueError('An applied plan requires a scenario, a time field, and the selected catalog metric')
+        period_count = 2 if plan.scenario == 'comparison' else 1
+        if len(plan.periods) != period_count or len(set(plan.periods)) != period_count:
+            raise ValueError('The applied plan must have distinct periods for its scenario')
+        if plan.scenario == 'structure' and plan.dimension_id is None:
+            raise ValueError('A structure report requires a dimension')
+
+        return cls(
+            scenario=plan.scenario,
+            metric_id=metric.option.id,
+            time_field_id=plan.time_field_id,
+            periods=plan.periods,
+            dimension_id=plan.dimension_id,
+            filters=tuple(dict.fromkeys((*metric.fixed_filters, *plan.filters))),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ConversationState:
     """Plan context for one chat. Reuse requires a matching dataset revision."""
 
@@ -201,12 +233,16 @@ class AgentTrace:
     elapsed_ms: int
     dataset: DatasetRef | None = None
     source: str | None = None
-    plan: AnalysisPlan | None = None
+    plan: AnalysisPlan | AppliedPlan | None = None
     query: ReadQuery | None = None
     formula: str | None = None
     row_count: int | None = None
     steps: tuple[TraceStep, ...] = ()
     llm: ModelUsage = field(default_factory=ModelUsage)
+
+    def __post_init__(self) -> None:
+        if self.query is not None and not isinstance(self.plan, AppliedPlan):
+            raise ValueError('A SQL trace requires the applied plan with its effective filters')
 
 
 @dataclass(frozen=True, slots=True)

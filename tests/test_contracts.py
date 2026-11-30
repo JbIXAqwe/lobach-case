@@ -5,11 +5,14 @@ from dataclasses import asdict
 from agent.contracts import (
     AgentTrace,
     AnalysisPlan,
+    AppliedPlan,
     ClarificationResponse,
     DatasetRef,
     FailureResponse,
     Filter,
+    MetricSpec,
     ModelUsage,
+    Option,
     Period,
     ReadQuery,
     Report,
@@ -42,14 +45,39 @@ class AgentValueContractTests(unittest.TestCase):
             with self.subTest(columns=columns, rows=rows), self.assertRaises(ValueError):
                 Report(scenario='trend', metric='Активы', unit='млн ₽', columns=columns, rows=rows)
 
+    def test_applied_plan_keeps_metric_filters_alongside_user_filters(self):
+        fixed = Filter('metric', 'assets')
+        currency = Filter('currency', 'RUB')
+        overlapping_filter = Filter('metric', 'liabilities')
+        metric = MetricSpec(Option('assets', 'Активы'), 'sum', 'млн ₽', 'amount_rub_m', (fixed,))
+        draft = AnalysisPlan(
+            scenario='trend', metric_id='assets', time_field_id='period',
+            periods=(Period('2026-01-01', '2026-02-01'),),
+            filters=(currency, fixed, overlapping_filter),
+        )
+
+        applied = AppliedPlan.from_analysis(draft, metric)
+
+        self.assertEqual(applied.periods, draft.periods)
+        self.assertEqual(applied.filters, (fixed, currency, overlapping_filter))
+
+    def test_sql_trace_requires_the_applied_plan(self):
+        with self.assertRaises(ValueError):
+            AgentTrace(turn_id='turn-1', elapsed_ms=1, plan=AnalysisPlan(), query=ReadQuery('SELECT 1'))
+
 
 class AgentResponseContractTests(unittest.TestCase):
     def test_report_preserves_the_chat_fields_and_serializes_the_trace(self):
         period = Period('2026-01-01', '2026-02-01')
-        plan = AnalysisPlan(
+        draft = AnalysisPlan(
             scenario='trend', metric_id='assets', time_field_id='period',
             periods=(period,), filters=(Filter('currency', 'RUB'),),
         )
+        metric = MetricSpec(
+            option=Option('assets', 'Активы'), aggregation='sum', unit='млн ₽',
+            field_id='amount_rub_m', fixed_filters=(Filter('metric', 'assets'),),
+        )
+        plan = AppliedPlan.from_analysis(draft, metric)
         query = ReadQuery(
             'SELECT period AS label, SUM(amount_rub_m) AS value FROM balances '
             'WHERE metric = ? AND period = ? AND currency = ? GROUP BY period',
@@ -74,6 +102,10 @@ class AgentResponseContractTests(unittest.TestCase):
         self.assertEqual(payload['report']['unit'], 'млн ₽')
         self.assertEqual(payload['report']['rows'], [{'label': '2026-01', 'value': 1200}])
         self.assertEqual(payload['trace']['plan']['periods'][0]['end_exclusive'], '2026-02-01')
+        self.assertEqual(payload['trace']['plan']['filters'], [
+            {'field_id': 'metric', 'value': 'assets'},
+            {'field_id': 'currency', 'value': 'RUB'},
+        ])
         self.assertEqual(payload['trace']['query']['parameters'], ['assets', '2026-01', 'RUB'])
         self.assertEqual(payload['trace']['llm']['input_tokens'], 150)
 
