@@ -32,6 +32,20 @@ py -3 -X utf8 -m agent
 
 Пример диалога — «Покажи динамику активов за 2026», затем «Только RUB». DeepSeek получает вопрос, логический каталог и контекст, возвращает план в JSON. Ядро проверяет план и считает строки через SQLite на чтение. Тесты подставляют ответы провайдера и выполняют реальный SQL локально. [Формат DeepSeek JSON Output](https://api-docs.deepseek.com/guides/json_mode/)
 
+## Выгрузка отчёта
+
+Экспорт берёт строки и единицы из `report`, даты и фактически применённые фильтры из `trace.plan`. Для XLSX и PDF установи `requirements-export.txt`. CSV запускается без дополнительных зависимостей. Пример в PowerShell 7 после настройки DeepSeek:
+
+```powershell
+py -3 -m pip install -r requirements-export.txt
+py -3 -X utf8 -m agent 'Покажи динамику активов за 2026, только RUB' | Set-Content -Encoding utf8 report.json
+py -3 -X utf8 -m lobach_case.report_export report.json report.csv
+py -3 -X utf8 -m lobach_case.report_export report.json report.xlsx
+py -3 -X utf8 -m lobach_case.report_export report.json report.pdf
+```
+
+В CSV параметры идут перед таблицей. В XLSX они на листе «Параметры», а в PDF — над таблицей. Последняя дата на выгрузке включена в отображаемый период. PDF использует системный шрифт с кириллицей. Другой TTF-файл можно указать в `BANK_DATA_PDF_FONT`. Веб-чат может получить байты для скачивания через `lobach_case.report_export.export_report(response, "xlsx")`.
+
 ## Учебные данные
 
 Генератор создаёт шесть вымышленных месячных срезов с января по июнь 2026 года. Один срез включает активы и пассивы в разрезе трёх валют. Все суммы уже приведены к рублёвому эквиваленту по условиям синтетического примера.
