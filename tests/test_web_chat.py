@@ -71,3 +71,28 @@ def test_web_chat_restores_a_pending_question_and_uses_deepseek_when_configured(
         assert not second.exception
         model.assert_called_once()
         assert model.call_args.args[1].pending_plan.metric_id == 'assets'
+
+
+def test_vovan_demo_shows_calculated_report_and_handles_a_new_question(tmp_path, monkeypatch):
+    AppTest = pytest.importorskip('streamlit.testing.v1').AppTest
+    monkeypatch.setenv('BANK_DATA_HOME', str(tmp_path))
+    monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'web_chat.py'))
+    app.query_params['design'] = 'vovan'
+    app.run()
+
+    assert not app.exception
+    assert len(app.get('plotly_chart')) == 1
+    assert any('1\u202f700 млн ₽' in section.proto.body for section in app.get('html'))
+    assert 'SUM' in app.code[0].value
+    next(button for button in app.button if button.label == 'Отчёты').click().run()
+    assert not app.exception
+    assert len(app.selectbox[1].options) == 4
+    next(button for button in app.button if button.label == 'Новый диалог').click().run()
+    app.chat_input[0].set_value('Сравни активы').run()
+    assert 'два периода' in app.warning[0].value
+    assert not app.code
+    app.chat_input[0].set_value('2026-01 и 2026-06').run()
+    assert not app.exception
+    assert len(app.get('plotly_chart')) == 1
+    assert any('2\u202f750 млн ₽' in section.proto.body for section in app.get('html'))

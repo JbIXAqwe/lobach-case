@@ -1,4 +1,4 @@
-"""Streamlit entry point for the persistent Bank Data Agent chat."""
+"""Streamlit entry point for the persistent chat and the Vovan preview."""
 
 import os
 from dataclasses import asdict, replace
@@ -225,11 +225,17 @@ def render_chat(history, gateway, user_id):
 
 def main():
     st.set_page_config(page_title='Bank Data Agent', layout='wide')
-    st.title('Bank Data Agent')
     root = Path(os.getenv('BANK_DATA_HOME') or '.bank-data').resolve()
     try:
         history, gateway = storage(root)
-        render_chat(history, gateway, login(history, gateway))
+        if st.query_params.get('design') == 'vovan':
+            from lobach_case.vovan_ui import render
+
+            render(history, gateway, login=login, import_upload=import_upload,
+                   render_import=render_import, render_dictionary=render_dictionary)
+        else:
+            st.title('Bank Data Agent')
+            render_chat(history, gateway, login(history, gateway))
     except (PortError, OSError):
         st.error('Не удалось открыть локальное хранилище. Проверь доступность данных и обнови страницу.')
 

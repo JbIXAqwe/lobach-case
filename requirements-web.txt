@@ -1,3 +1,4 @@
 -r requirements-data.txt
 -r requirements-report.txt
-streamlit>=1.40,<2
+-r requirements-export.txt
+streamlit>=1.67,<2
