@@ -24,6 +24,9 @@ class _ExportData:
     metadata: tuple[tuple[str, Scalar], ...]
     headers: tuple[str, ...]
     rows: tuple[tuple[Scalar, ...], ...]
+    chart_columns: tuple[int, int] | None
+    chart_title: str
+    trend: bool
 
 
 def format_period(item: dict) -> str:
@@ -68,7 +71,13 @@ def _export_data(response: ReportResponse | dict) -> _ExportData:
                 type(value) is float and not math.isfinite(value)
             ):
                 raise ValueError('Отчёт содержит значение, которое нельзя экспортировать.')
-    return _ExportData(tuple(metadata), headers, rows)
+    chart_columns = None
+    if {'label', 'value'} <= column_keys:
+        value_index = keys.index('value')
+        if all(type(row[value_index]) in (int, float) for row in rows):
+            chart_columns = keys.index('label'), value_index
+    return _ExportData(tuple(metadata), headers, rows, chart_columns,
+                       f"{report['metric']}, {report['unit']}", report.get('scenario') == 'trend')
 
 
 def _csv_value(value: Scalar) -> Scalar:
@@ -88,7 +97,10 @@ def _render_csv(data: _ExportData) -> bytes:
 
 def _render_xlsx(data: _ExportData) -> bytes:
     from openpyxl import Workbook
+    from openpyxl.chart import BarChart, LineChart, Reference
+    from openpyxl.chart.data_source import AxDataSource, NumData, NumVal, StrData, StrRef, StrVal
     from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
 
     workbook = Workbook()
     report = workbook.active
@@ -112,6 +124,34 @@ def _render_xlsx(data: _ExportData) -> bytes:
             sheet.column_dimensions[column[0].column_letter].width = max(14, min(54, column_width))
         sheet.freeze_panes = 'A2'
     report.auto_filter.ref = report.dimensions
+    if data.chart_columns is not None:
+        labels, values = (index + 1 for index in data.chart_columns)
+        chart = LineChart() if data.trend else BarChart()
+        chart.title = data.chart_title
+        chart.style = 10
+        chart.legend = None
+        chart.width, chart.height = 22, 10
+        chart.add_data(Reference(report, min_col=values, min_row=1, max_row=report.max_row),
+                       titles_from_data=True)
+        points = [StrVal(idx=index, v=str(row[labels - 1])) for index, row in enumerate(data.rows)]
+        categories = Reference(report, min_col=labels, min_row=2, max_row=report.max_row)
+        series = chart.series[0]
+        series.cat = AxDataSource(strRef=StrRef(f=str(categories),
+                                               strCache=StrData(ptCount=len(points), pt=points)))
+        series.val.numRef.numCache = NumData(ptCount=len(data.rows), pt=[
+            NumVal(idx=index, v=row[values - 1]) for index, row in enumerate(data.rows)
+        ])
+        if data.trend:
+            series.marker.symbol = 'circle'
+            series.graphicalProperties.line.solidFill = '247654'
+        else:
+            series.graphicalProperties.solidFill = '247654'
+            amounts = [row[values - 1] for row in data.rows]
+            if min(amounts) >= 0:
+                chart.y_axis.scaling.min = 0
+            elif max(amounts) <= 0:
+                chart.y_axis.scaling.max = 0
+        report.add_chart(chart, f'{get_column_letter(len(data.headers) + 2)}2')
     buffer = BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
@@ -139,6 +179,47 @@ def _register_pdf_font(path: Path) -> str:
     name = f'LobachExport-{abs(hash(path))}'
     pdfmetrics.registerFont(TTFont(name, str(path)))
     return name
+
+
+def _pdf_chart(data: _ExportData, width: float, font: str):
+    from reportlab.graphics.charts.barcharts import VerticalBarChart
+    from reportlab.graphics.charts.linecharts import HorizontalLineChart
+    from reportlab.graphics.shapes import Drawing
+    from reportlab.graphics.widgets.markers import makeMarker
+    from reportlab.lib import colors
+
+    label_column, value_column = data.chart_columns
+    labels = [str(row[label_column]) for row in data.rows]
+    values = [row[value_column] for row in data.rows]
+    chart = HorizontalLineChart() if data.trend else VerticalBarChart()
+    green = colors.HexColor('#247654')
+    chart.x, chart.y, chart.width, chart.height = 66, 28, width - 82, 130
+    chart.data = [values]
+    chart.categoryAxis.labels.fontName = font
+    chart.categoryAxis.labels.fontSize = 8
+    chart.categoryAxis.labels.dy = -4
+    chart.valueAxis.labels.fontName = font
+    chart.valueAxis.labels.fontSize = 8
+    chart.valueAxis.visibleGrid = True
+    chart.valueAxis.gridStrokeColor = colors.HexColor('#DCE5DE')
+    tick_stride = max(1, math.ceil(len(labels) / 8))
+    chart.categoryAxis.categoryNames = [
+        (label if len(label) <= 14 else label[:13] + '…') if index % tick_stride == 0 else ''
+        for index, label in enumerate(labels)
+    ]
+    if data.trend:
+        chart.lines[0].strokeColor = green
+        chart.lines[0].strokeWidth = 2
+        if len(values) <= 30:
+            chart.lines[0].symbol = makeMarker('Circle', size=4, fillColor=green)
+    else:
+        chart.bars[0].fillColor = green
+        chart.bars[0].strokeColor = green
+        chart.valueAxis.valueMin = min(0, min(values))
+        chart.valueAxis.valueMax = max(0, max(values)) if any(values) else 1
+    drawing = Drawing(width, 170)
+    drawing.add(chart)
+    return drawing
 
 
 def _render_pdf(data: _ExportData) -> bytes:
@@ -172,12 +253,16 @@ def _render_pdf(data: _ExportData) -> bytes:
         ('TOPPADDING', (0, 0), (-1, -1), 6),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
     ]))
-    document.build([
+    elements = [
         paragraph('Bank Data Agent', body), Spacer(1, 9),
         paragraph('Аналитический отчёт', heading), Spacer(1, 14),
         *(paragraph(f'{label} · {value}') for label, value in data.metadata),
-        Spacer(1, 16), table,
-    ])
+        Spacer(1, 16),
+    ]
+    if data.chart_columns is not None:
+        elements.extend([paragraph(f'График · {data.chart_title}'),
+                         _pdf_chart(data, document.width, font), Spacer(1, 8)])
+    document.build([*elements, table])
     return buffer.getvalue()
 
 

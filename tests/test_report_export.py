@@ -57,6 +57,10 @@ class ReportExportTests(unittest.TestCase):
             self.assertEqual(sheet['A2'].data_type, 's')
             self.assertEqual(sheet['B2'].value, 1200)
             self.assertEqual(sheet['B2'].data_type, 'n')
+            chart, = sheet._charts
+            self.assertEqual(chart.series[0].cat.strRef.f, "'Отчёт'!$A$2:$A$3")
+            self.assertEqual(chart.series[0].val.numRef.f, "'Отчёт'!$B$2:$B$3")
+            self.assertEqual([point.v for point in chart.series[0].val.numRef.numCache.pt], [1200, 1300])
             details = tuple(workbook['Параметры'].values)
             self.assertIn(('Единицы', 'млн ₽'), details)
             self.assertIn(('Фильтр · metric', 'assets'), details)
@@ -76,8 +80,18 @@ class ReportExportTests(unittest.TestCase):
             self.skipTest(str(error))
         document = PdfReader(BytesIO(export_report(calculated_response(), 'pdf')))
         text = document.pages[0].extract_text()
-        for fragment in ('Аналитический отчёт', 'млн ₽', '2026-02-28', 'RUB', 'assets', '1200', '1300'):
+        for fragment in ('Аналитический отчёт', 'График · Активы', 'млн ₽', '2026-02-28', 'RUB', 'assets', '1200', '1300'):
             self.assertIn(fragment, text)
+
+    @unittest.skipUnless(find_spec('reportlab'), 'install requirements-export.txt for PDF verification')
+    def test_pdf_bars_show_all_positive_amounts_from_zero(self):
+        from lobach_case.report_export import _export_data, _pdf_chart
+
+        response = calculated_response()
+        data = _export_data(replace(response, report=replace(response.report, scenario='comparison')))
+        drawing = _pdf_chart(data, 510, 'Helvetica')
+        self.assertEqual(drawing.contents[0].valueAxis.valueMin, 0)
+        self.assertEqual(drawing.contents[0].data, [[1200, 1300]])
 
     def test_refusal_and_incomplete_rows_cannot_be_exported(self):
         with self.assertRaises(ValueError):

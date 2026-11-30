@@ -1,5 +1,7 @@
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from sqlite3 import connect
 from tempfile import TemporaryDirectory
 from time import monotonic
 from unittest.mock import patch
@@ -96,3 +98,40 @@ def test_vovan_demo_shows_calculated_report_and_handles_a_new_question(tmp_path,
     assert not app.exception
     assert len(app.get('plotly_chart')) == 1
     assert any('2\u202f750 млн ₽' in section.proto.body for section in app.get('html'))
+    assert any('Краткое резюме' in section.proto.body for section in app.get('html'))
+
+    app.chat_input[0].set_value('Динамика прибыли за 2026').run()
+    assert 'нет в словаре' in app.error[0].value
+    app.chat_input[0].set_value('Сравни активы за 2026-01 и 2026-06').run()
+    selector = next(widget for widget in app.selectbox if widget.label == 'Ответ для трассировки')
+    selector.select_index(1).run()
+    assert any('нет в словаре' in element.value for element in app.text)
+    assert any('Отказ' in section.proto.body for section in app.get('html'))
+    selector = next(widget for widget in app.selectbox if widget.label == 'Ответ для трассировки')
+    selector.select_index(3).run()
+    assert any('два периода' in element.value for element in app.text)
+
+
+def test_vovan_stops_on_a_corrupted_owned_dataset(tmp_path, monkeypatch):
+    AppTest = pytest.importorskip('streamlit.testing.v1').AppTest
+    monkeypatch.setenv('BANK_DATA_HOME', str(tmp_path))
+    monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)
+    store = SQLiteConversationStore(tmp_path / 'chat.sqlite3')
+    owner, _ = store.create_profile(deadline=monotonic() + 5)
+    gateway = SQLiteDataGateway(tmp_path / 'data')
+    dataset = gateway.create_demo(owner, deadline=monotonic() + 5)
+    database = gateway.root / f'{dataset.id}.sqlite3'
+    with closing(connect(database)) as db, db:
+        db.execute('DELETE FROM balances WHERE currency = ? AND period = ?', ('RUB', '2026-01'))
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'web_chat.py'))
+    app.query_params['design'] = 'vovan'
+    app.session_state['user_id'] = owner
+    app.run()
+    app.chat_input[0].set_value('Динамика активов за 2026').run()
+
+    assert not app.exception and not app.code and not app.get('plotly_chart')
+    assert 'загрузить исправленный XLSX?' in app.error[0].value
+    chat, = store.list_chats(owner, deadline=monotonic() + 5)
+    turn, = store.history(owner, chat.conversation_id, deadline=monotonic() + 5)
+    assert turn.response.code == 'invalid_data'
+    assert turn.response.trace.query is None

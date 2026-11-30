@@ -43,6 +43,30 @@ def get_report(result: ReportResponse | dict) -> dict:
     return report
 
 
+def summarize_report(result: ReportResponse | dict) -> str:
+    """Describe the verified rows without inventing a cause or an extra result."""
+    report = get_report(result)
+    rows = report['rows']
+    metric, unit = report['metric'], report['unit']
+
+    def observation(row: dict) -> str:
+        value = str(row['value']).replace('.', ',')
+        return f"{row['label']} — {value} {unit}"
+
+    if report['scenario'] == 'structure':
+        peak = max(rows, key=lambda row: row['value'])
+        tied = [str(row['label']) for row in rows if row['value'] == peak['value']]
+        value = str(peak['value']).replace('.', ',')
+        return f'{metric}. Максимальное значение — {value} {unit}. Категории — {", ".join(tied)}.'
+    first = observation(rows[0])
+    if len(rows) == 1:
+        return f'{metric}. В отчёте одна точка. {first}.'
+    last = observation(rows[-1])
+    if report['scenario'] == 'comparison':
+        return f'{metric}. Первый период — {first}. Второй период — {last}.'
+    return f'{metric}. Начало ряда — {first}. Конец ряда — {last}.'
+
+
 def build_table(result: ReportResponse | dict) -> pd.DataFrame:
     """Преобразование результата агента в таблицу."""
     report = get_report(result)
@@ -320,6 +344,9 @@ def render_report(result: ReportResponse | dict) -> str:
         <p>Запрошенный период: {escape(periods)}</p>
         <p>Фильтр: {escape(filters)}</p>
         <p>Единицы: {escape(unit)}</p>
+
+        <h2>Краткое резюме</h2>
+        <p>{escape(summarize_report(result))}</p>
 
         <h2>График</h2>
         {chart_html}

@@ -19,7 +19,7 @@ from lobach_case.conversation_store import SQLiteConversationStore
 from lobach_case.dataset_catalog import SQLiteDataGateway
 from lobach_case.local_planner import LocalPlanner
 from lobach_case.report_export import export_report, format_period
-from lobach_case.reports import build_chart
+from lobach_case.reports import build_chart, summarize_report
 
 
 ASSETS = Path(__file__).with_name('vovan_assets')
@@ -192,6 +192,8 @@ def _report(response):
             f'<span class="v-muted">Строк · {len(labels)}</span></div>'
             f'<table><thead><tr><th>{escape(report.columns[0].label)}</th>'
             f'<th>{escape(report.metric)}, {escape(unit)}</th></tr></thead><tbody>{table}</tbody></table></section>')
+    st.html(f'<section class="v-card"><h3>Краткое резюме</h3>'
+            f'<p class="v-muted">{escape(summarize_report(response))}</p></section>')
 
 
 def _trace(response, catalog, dataset, labels):
@@ -401,6 +403,16 @@ def render(history, gateway, *, login, import_upload, render_import, render_dict
                             request, user_id=user)
                     st.rerun()
         with right, st.container(key='v-trace'):
+            if page == 'chats' and len(turns) > 1:
+                earlier = {turn.request.turn_id: turn for turn in reversed(turns[:-1])}
+                with st.expander('История ответов'):
+                    choice = st.selectbox('Ответ для трассировки', ('', *earlier),
+                                          format_func=lambda key: earlier[key].request.question if key else 'Последний ответ',
+                                          key=f'v-trace-history-{chat_id}-{last.request.turn_id}')
+                    if choice:
+                        response = earlier[choice].response
+                        if not isinstance(response, ReportResponse):
+                            st.text(response.message)
             ref = response.trace.dataset if response else None
             source_card = datasets.get(ref.id) if ref else None
             catalog = gateway.get_catalog(user, ref.id, deadline=_deadline()) if source_card and source_card.ref == ref else None

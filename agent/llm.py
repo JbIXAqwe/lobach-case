@@ -9,6 +9,8 @@ from dataclasses import asdict, replace
 from time import monotonic
 from urllib.parse import urlsplit
 
+from lobach_case.local_planner import explicit_balance_decision
+
 from .contracts import (
     AnalysisPlan, ClarificationNeeded, FailureCode, Filter, ModelUsage, Period,
     PlanningInput, PlanningResult, PortError, UnsupportedRequest,
@@ -135,6 +137,12 @@ class DeepSeekAdapter:
                 if choice.get('finish_reason') != 'stop':
                     raise ValueError('Incomplete response')
                 decision = _decode_decision(choice['message']['content'])
+                if not isinstance(decision, UnsupportedRequest):
+                    explicit = explicit_balance_decision(request)
+                    if isinstance(decision, ClarificationNeeded) and explicit is not None:
+                        decision = explicit
+                    elif isinstance(explicit, ClarificationNeeded):
+                        decision = explicit
         except (TimeoutError, OSError, http.client.HTTPException, PortError, ValueError,
                 KeyError, IndexError, TypeError, AttributeError, RecursionError) as error:
             if isinstance(error, PortError):

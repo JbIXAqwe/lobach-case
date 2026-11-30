@@ -24,6 +24,11 @@ formats the result, and saves conversation state. Return one JSON object with no
    or structure period must correspond to one source snapshot. Dates use YYYY-MM-DD, with inclusive
    start and exclusive end_exclusive. A month ends on the first day of the next month. A year ends
    on January 1 of the next year. Never guess an absent year, period, metric, or breakdown.
+   An explicit year in a monthly trend already identifies a complete interval. For example,
+   «Динамика активов за 2026, только RUB» is a plan with one period from 2026-01-01
+   to 2027-01-01 exclusive and a currency filter for RUB. When a follow-up names
+   only the missing metric, preserve that interval. For structure, use the sole
+   eligible dimension when the user leaves it open and there is no alternative.
 
 Decision format:
 - plan: all required choices are resolved.

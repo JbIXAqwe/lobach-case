@@ -24,7 +24,7 @@ CURRENCY_NAMES = {
     'долларовые позиции': 'USD', 'usd': 'USD',
     'позиции в евро': 'EUR', 'eur': 'EUR',
 }
-PERIOD_REPLY = re.compile(rf'(?:за )?(?P<period>{MONTH}|{YEAR})(?: и (?P<second>{MONTH}))?')
+PERIOD_REPLY = re.compile(rf'(?:за )?(?P<period>{MONTH}|{YEAR})(?: и (?P<second>{MONTH})| года?)?')
 FILTER_REPLY = re.compile(r'(?:оставь(?:те)? )?только (?P<currency>.+)')
 INLINE_FILTER = re.compile(r'(?P<question>.+?)(?:,\s*|\s+)только (?P<currency>.+)')
 RESTRICTED_ACTION = re.compile(

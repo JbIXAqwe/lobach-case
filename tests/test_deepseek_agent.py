@@ -89,6 +89,26 @@ class DeepSeekAgentTests(unittest.TestCase):
         self.assertEqual(inputs[1].pending_plan.metric_id, 'assets')
         self.assertEqual(inputs[2].previous_plan.periods, (Period('2026-01-01', '2027-01-01'),))
 
+    def test_recovers_explicit_balance_parameters_when_deepseek_clarifies_again(self):
+        self.provider.return_value = completion({
+            'kind': 'clarification', 'fields': ['period', 'metric', 'dimension'],
+            'plan': plan('trend', [], metric=None),
+        })
+        explicit = self.ask('Динамика активов за 2026, только RUB')
+        self.assertEqual([row['value'] for row in explicit.report.rows], [1200, 1300, 1400, 1500, 1600, 1700])
+        self.assertEqual(explicit.trace.llm.calls, 1)
+        for index, (question, answer, missing, values) in enumerate([
+            ('Динамика за 2026', 'Пассивы', 'metric', [1400, 1515, 1630, 1745, 1860, 1975]),
+            ('Сравни пассивы за 2026-01', '2026-01 и 2026-06', 'period', [1400, 1975]),
+            ('Структура активов', 'За 2026-05', 'period', [1600, 720, 280]),
+        ]):
+            with self.subTest(question=question):
+                pending = self.ask(question, turn=f'pending-{index}')
+                self.assertEqual(pending.fields, (missing,))
+                self.assertIsNone(pending.trace.query)
+                final = self.ask(answer, turn=f'answer-{index}')
+                self.assertEqual([row['value'] for row in final.report.rows], values)
+
     def test_structure_and_missing_period(self):
         self.provider.side_effect = [
             completion({'kind': 'plan', 'plan': plan('structure', [period('2026-06-01', '2026-07-01')],

@@ -28,6 +28,48 @@ def _period(label: str) -> Period:
     return Period(f'{label}-01', f'{next_year:04d}-{next_month:02d}-01')
 
 
+def _decision(plan: Plan) -> AnalysisPlan | ClarificationNeeded:
+    try:
+        periods = tuple(_period(label) for label in plan.periods)
+    except ValueError:
+        periods = ()
+    draft = AnalysisPlan(
+        scenario=plan.scenario, metric_id=plan.metric, time_field_id='period', periods=periods,
+        dimension_id='currency' if plan.scenario == 'structure' else None,
+        filters=(Filter('currency', plan.currency),) if plan.currency else (),
+    )
+    if missing_detail(plan) or not periods:
+        return ClarificationNeeded(('metric',) if not plan.metric else ('period',), draft)
+    return draft
+
+
+def _compatible_context(plan: AnalysisPlan | None) -> Plan | None:
+    legacy = _legacy(plan)
+    if legacy is not None:
+        rebuilt = _decision(legacy)
+        draft = rebuilt.draft if isinstance(rebuilt, ClarificationNeeded) else rebuilt
+        if draft == plan:
+            return legacy
+    return None
+
+
+def explicit_balance_decision(request: PlanningInput) -> AnalysisPlan | ClarificationNeeded | None:
+    """Resolve the exact balance grammar when the catalog and context fit it."""
+    if ({metric.option.id for metric in request.metrics if metric.time_semantics == 'snapshot'}
+            != {'assets', 'liabilities'} or len(request.metrics) != 2
+            or tuple(field.id for field in request.time_fields) != ('period',)
+            or tuple(field.id for field in request.dimensions) != ('currency',)
+            or 'currency' not in {field.id for field in request.filter_fields}):
+        return None
+    pending = _compatible_context(request.pending_plan)
+    previous = _compatible_context(request.previous_plan) if request.pending_plan is None else None
+    try:
+        explicit = interpret(request.question, pending, previous)
+    except RequestIssue:
+        return None
+    return _decision(explicit)
+
+
 class LocalPlanner:
     def plan(self, request: PlanningInput, *, deadline: float) -> PlanningResult:
         if monotonic() >= deadline:
@@ -43,15 +85,4 @@ class LocalPlanner:
             fields = ('filter',) if draft is not None and 'валюту фильтра' in str(issue) else ('scenario', 'metric', 'period')
             return PlanningResult(ClarificationNeeded(fields, draft or AnalysisPlan()), usage)
 
-        try:
-            periods = tuple(_period(label) for label in plan.periods)
-        except ValueError:
-            periods = ()
-        draft = AnalysisPlan(
-            scenario=plan.scenario, metric_id=plan.metric, time_field_id='period', periods=periods,
-            dimension_id='currency' if plan.scenario == 'structure' else None,
-            filters=(Filter('currency', plan.currency),) if plan.currency else (),
-        )
-        if missing_detail(plan) or not periods:
-            return PlanningResult(ClarificationNeeded(('metric',) if not plan.metric else ('period',), draft), usage)
-        return PlanningResult(draft, usage)
+        return PlanningResult(_decision(plan), usage)
