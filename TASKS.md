@@ -4,7 +4,7 @@
 
 | Участник | Ветка | Направление | Первая задача |
 | --- | --- | --- | --- |
-| `JbIXAqwe` | `feature/agent` | Агентское ядро, LLM и безопасность | [AGENT-01](https://github.com/JbIXAqwe/lobach-case/blob/feature/agent/assignments/agent.md) |
+| `JbIXAqwe` | `feature/jbixa` | Агентское ядро, LLM и безопасность | [AGENT-01](https://github.com/JbIXAqwe/lobach-case/blob/feature/jbixa/assignments/agent.md) |
 | `divanpo` | `feature/divanpo` | Данные, веб-чат и хранение диалогов | [DATA-01](https://github.com/JbIXAqwe/lobach-case/blob/feature/divanpo/assignments/divanpo.md) |
 | `aleksander-ladilov` | `feature/aleksander-ladilov` | Контрольные запросы и эталоны | [QA-01](https://github.com/JbIXAqwe/lobach-case/blob/feature/aleksander-ladilov/assignments/aleksander-ladilov.md) |
 | `Ivan-Sysorin` | `feature/ivan-sysorin` | Отчёты, визуализация и BI | [REPORT-01](https://github.com/JbIXAqwe/lobach-case/blob/feature/ivan-sysorin/assignments/ivan-sysorin.md) |
