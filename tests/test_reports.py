@@ -1,8 +1,14 @@
 
+from dataclasses import replace
+
 import pytest
 
+from agent.contracts import AgentRequest
+from agent.demo import DEMO_DATASET, DemoConversationStore, DemoDataGateway
+from agent.service import BankDataAgent
 from lobach_case.agent import AgentSession
 from lobach_case.data import seed_database
+from lobach_case.local_planner import LocalPlanner
 from lobach_case.reports import (
     build_table,
     build_chart,
@@ -145,3 +151,24 @@ def test_currency_filter(agent, tmp_path):
 def test_invalid_result(status):
     with pytest.raises(ValueError):
         build_chart({"status": status})
+
+
+def test_html_from_agent_contract_uses_effective_filters_and_units(tmp_path):
+    database = tmp_path / 'balances.sqlite3'
+    seed_database(database)
+    service = BankDataAgent(LocalPlanner(), DemoDataGateway(database, owner='demo'), DemoConversationStore())
+    response = service.ask(AgentRequest('chat', 'one', DEMO_DATASET.id,
+                                        'Динамика активов за 2026, только RUB'), user_id='demo')
+    assert response.status == 'ok'
+    assert list(build_chart(response).data[0].y) == [1200, 1300, 1400, 1500, 1600, 1700]
+    html = save_report(response, tmp_path / 'report.html').read_text(encoding='utf-8')
+    assert '2026-01-01 — 2026-12-31' in html
+    assert 'metric = assets, currency = RUB' in html
+    assert 'млн ₽' in html and 'SELECT' in html
+
+    structure = service.ask(AgentRequest('chat', 'two', DEMO_DATASET.id,
+                                         'Структура активов за 2026-06'), user_id='demo')
+    signed_rows = ({'label': 'RUB', 'value': -20}, {'label': 'USD', 'value': 60})
+    signed = replace(structure, report=replace(structure.report, rows=signed_rows))
+    chart = build_chart(signed)
+    assert chart.data[0].type == 'bar' and list(chart.data[0].y) == [-20, 60]

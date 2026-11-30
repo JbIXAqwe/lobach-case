@@ -26,7 +26,7 @@ class _ExportData:
     rows: tuple[tuple[Scalar, ...], ...]
 
 
-def _period_label(item: dict) -> str:
+def format_period(item: dict) -> str:
     period = Period(item['start'], item['end_exclusive'])
     last = (date.fromisoformat(period.end_exclusive) - timedelta(days=1)).isoformat()
     return period.start if period.start == last else f'{period.start} — {last}'
@@ -48,7 +48,7 @@ def _export_data(response: ReportResponse | dict) -> _ExportData:
         if any(row.keys() != column_keys for row in records):
             raise ValueError('Строка не совпадает с колонками отчёта.')
         rows = tuple(tuple(row[key] for key in keys) for row in records)
-        periods = tuple(_period_label(period) for period in plan['periods'])
+        periods = tuple(format_period(period) for period in plan['periods'])
         metadata = [('Метрика', report['metric']), ('Единицы', report['unit'])]
         if trace.get('source'):
             metadata.append(('Источник', trace['source']))

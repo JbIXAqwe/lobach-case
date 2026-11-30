@@ -8,7 +8,7 @@ from time import monotonic
 
 from .contracts import (
     AnalysisPlan, AppliedPlan, ClarificationNeeded, ColumnKind, DatasetCatalog, FieldSpec,
-    MetricSpec, Period, PortError, ReadQuery, Report, ReportColumn, Scalar,
+    MetricSpec, Period, PlanField, PortError, ReadQuery, Report, ReportColumn, Scalar,
 )
 
 MAX_REPORT_ROWS = 1000
@@ -25,7 +25,11 @@ class PreparedReport:
     columns: frozenset[str]
 
 
-def prepare_report(catalog: DatasetCatalog, draft: AnalysisPlan) -> PreparedReport | ClarificationNeeded:
+def prepare_report(
+    catalog: DatasetCatalog, draft: AnalysisPlan, *, clarification: tuple[PlanField, ...] = (),
+) -> PreparedReport | ClarificationNeeded:
+    if not isinstance(draft, AnalysisPlan):
+        raise PortError('invalid_plan')
     fields = {field.option.id: field for field in catalog.fields}
     metrics = {metric.option.id: metric for metric in catalog.metrics}
     time_fields = tuple(field for field in catalog.fields if field.kind in ('date', 'month'))
@@ -48,6 +52,9 @@ def prepare_report(catalog: DatasetCatalog, draft: AnalysisPlan) -> PreparedRepo
         if field is None or not field.filterable or not _valid_value(field.kind, item.value):
             raise PortError('invalid_plan')
 
+    if clarification:
+        return ClarificationNeeded(tuple(dict.fromkeys(clarification)), draft)
+
     required_periods = 2 if draft.scenario == 'comparison' else 1
     missing = []
     if draft.scenario is None:
@@ -58,7 +65,7 @@ def prepare_report(catalog: DatasetCatalog, draft: AnalysisPlan) -> PreparedRepo
         raise PortError('invalid_data')
     if time_field is None:
         missing.append('time_field')
-    if len(draft.periods) < required_periods:
+    if len(set(draft.periods)) < required_periods:
         missing.append('period')
     if draft.scenario == 'structure' and dimension is None:
         missing.append('dimension')

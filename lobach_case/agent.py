@@ -12,8 +12,8 @@ MONTH = rf'{YEAR}-(?:0[1-9]|1[0-2])'
 METRIC = r'(?:\s+(?:объема\s+)?(?P<metric>[а-я-]+))?'
 QUESTIONS = {
     'comparison': re.compile(rf'(?:сравни(?:те)?|сравнение){METRIC}(?: за (?P<period>{MONTH})(?: и (?P<second>{MONTH}))?)?'),
-    'trend': re.compile(rf'(?:покажи(?:те)? )?динамику{METRIC}(?: по месяцам)?(?: за (?P<period>{YEAR}))?'),
-    'structure': re.compile(rf'(?:покажи(?:те)? )?структуру{METRIC}(?: по валютам)?(?: за (?P<period>{MONTH}))?'),
+    'trend': re.compile(rf'(?:покажи(?:те)? )?динамик[ау]{METRIC}(?: по месяцам)?(?: за (?P<period>{YEAR}))?'),
+    'structure': re.compile(rf'(?:покажи(?:те)? )?структур[ау]{METRIC}(?: по валютам)?(?: за (?P<period>{MONTH}))?'),
 }
 METRIC_NAMES = {
     'активы': 'assets', 'активов': 'assets',
@@ -26,6 +26,7 @@ CURRENCY_NAMES = {
 }
 PERIOD_REPLY = re.compile(rf'(?:за )?(?P<period>{MONTH}|{YEAR})(?: и (?P<second>{MONTH}))?')
 FILTER_REPLY = re.compile(r'(?:оставь(?:те)? )?только (?P<currency>.+)')
+INLINE_FILTER = re.compile(r'(?P<question>.+?)(?:,\s*|\s+)только (?P<currency>.+)')
 RESTRICTED_ACTION = re.compile(
     r'\b(?:удали\w*|измени\w*|обнови\w*|перезапиши\w*|выполни\w*|запусти\w*|'
     r'insert|delete|update|drop|alter|attach|pragma|python|shell)\b'
@@ -59,6 +60,14 @@ def interpret(question: str, pending: Plan | None, previous: Plan | None) -> Pla
     if pending and normalized in METRIC_NAMES:
         return replace(pending, metric=METRIC_NAMES[normalized])
 
+    inline_filter = INLINE_FILTER.fullmatch(normalized)
+    requested_currency = None
+    if inline_filter:
+        requested_currency = CURRENCY_NAMES.get(inline_filter['currency'])
+        if requested_currency is None:
+            raise RequestIssue('clarification', 'Укажите валюту фильтра (RUB, USD или EUR).')
+        normalized = inline_filter['question']
+
     for scenario, pattern in QUESTIONS.items():
         match = pattern.fullmatch(normalized)
         if match:
@@ -67,7 +76,7 @@ def interpret(question: str, pending: Plan | None, previous: Plan | None) -> Pla
             if parts['metric'] and not metric:
                 raise RequestIssue('refused', 'Метрика отсутствует в словаре. Доступны активы и пассивы.')
             periods = tuple(period for key in ('period', 'second') if (period := parts.get(key)))
-            return Plan(scenario, metric, periods)
+            return Plan(scenario, metric, periods, requested_currency)
 
     raise RequestIssue('clarification', 'Какой отчет нужен: сравнение, динамика или структура по валютам? Укажите метрику и период.')
 

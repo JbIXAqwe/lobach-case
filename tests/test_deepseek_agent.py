@@ -123,6 +123,16 @@ class DeepSeekAgentTests(unittest.TestCase):
         self.assertEqual(self.ask(user='other').code, 'not_found')
         self.provider.assert_not_called()
 
+    def test_clarification_draft_is_validated_before_saving_context(self):
+        draft = plan('trend', [], filters=[{'field_id': 'amount_rub_m', 'value': 100}])
+        self.provider.return_value = completion({'kind': 'clarification', 'fields': ['period'], 'plan': draft})
+        with patch.object(self.gateway, 'open_reader') as reader:
+            result = self.ask()
+        self.assertEqual(result.code, 'invalid_plan')
+        self.assertIsNone(result.trace.query)
+        self.assertIsNone(self.history.load('tester', 'chat', deadline=monotonic() + 5).pending_plan)
+        reader.assert_not_called()
+
     def test_new_dataset_revision_drops_previous_and_pending_plans(self):
         clarification = {'kind': 'clarification', 'fields': ['period'], 'plan': plan('trend', [])}
         self.provider.side_effect = [

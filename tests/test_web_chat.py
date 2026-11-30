@@ -65,5 +65,9 @@ def test_web_chat_restores_a_pending_question_and_uses_deepseek_when_configured(
             second.chat_input[0].set_value('2026-01 и 2026-06').run()
         assert not second.exception
         assert second.main.dataframe[0].value['value'].tolist() == [2000, 2750]
+        assert len(second.get('plotly_chart')) == 1
+        next(button for button in second.button if button.label == 'Подготовить HTML').click().run()
+        assert len(second.get('download_button')) == 1
+        assert not second.exception
         model.assert_called_once()
         assert model.call_args.args[1].pending_plan.metric_id == 'assets'

@@ -5,6 +5,7 @@ __pycache__/
 .env
 .venv/
 .bank-data/
+.bank-bi/
 # Vim temporary files
 *.swp
 *.swo

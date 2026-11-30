@@ -5,7 +5,7 @@ from dataclasses import replace
 from time import monotonic
 
 from .contracts import (
-    AgentRequest, AgentResponse, AgentTrace, AppliedPlan, ClarificationNeeded, ClarificationResponse,
+    AgentRequest, AgentResponse, AgentTrace, AnalysisPlan, AppliedPlan, ClarificationNeeded, ClarificationResponse,
     ConversationStore, DataGateway, FailureResponse, ModelAdapter, ModelUsage,
     PlanningInput, PortError, ReportResponse, TraceStep, UnsupportedRequest,
 )
@@ -47,6 +47,8 @@ def _step(steps: list[TraceStep], stage, deadline: float):
         if started >= deadline:
             raise PortError('deadline_exceeded')
         yield
+        if stage != 'save' and monotonic() >= deadline:
+            raise PortError('deadline_exceeded')
         status = 'ok'
     finally:
         steps.append(TraceStep(stage, status, int((monotonic() - started) * 1000)))
@@ -88,7 +90,7 @@ class BankDataAgent:
             )
 
         try:
-            if not all(value.strip() for value in (
+            if not all(isinstance(value, str) and value.strip() for value in (
                 user_id, request.conversation_id, request.turn_id, request.dataset_id, request.question
             )) or len(request.question) > 4000:
                 raise PortError('invalid_input')
@@ -117,10 +119,15 @@ class BankDataAgent:
                 raise PortError(decision.code)
             with _step(steps, 'validate', deadline):
                 if isinstance(decision, ClarificationNeeded):
-                    prepared = decision
-                else:
+                    if not decision.fields or any(field not in _QUESTIONS for field in decision.fields):
+                        raise PortError('invalid_plan')
+                    plan = decision.draft
+                    prepared = prepare_report(catalog, decision.draft, clarification=decision.fields)
+                elif isinstance(decision, AnalysisPlan):
                     plan = decision
                     prepared = prepare_report(catalog, decision)
+                else:
+                    raise PortError('invalid_plan')
                 if isinstance(prepared, ClarificationNeeded):
                     plan = prepared.draft
                     state = replace(state, pending_plan=prepared.draft)
@@ -135,8 +142,9 @@ class BankDataAgent:
                     with self._data.open_reader(user_id, catalog.ref, deadline=deadline) as connection:
                         query, formula = prepared.query, prepared.formula
                         report = execute_report(connection, prepared, deadline=deadline)
-                row_count = len(report.rows)
-                state = replace(state, previous_plan=decision, pending_plan=None)
+                with _step(steps, 'result', deadline):
+                    row_count = len(report.rows)
+                    state = replace(state, previous_plan=decision, pending_plan=None)
                 response = ReportResponse(report, trace())
         except PortError as error:
             if isinstance(error, ModelError):

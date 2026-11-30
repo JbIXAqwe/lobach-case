@@ -15,6 +15,8 @@ from agent.service import BankDataAgent
 from lobach_case.conversation_store import SQLiteConversationStore
 from lobach_case.dataset_catalog import SQLiteDataGateway
 from lobach_case.local_planner import LocalPlanner
+from lobach_case.report_export import format_period
+from lobach_case.reports import build_chart, render_report
 from lobach_case.xlsx_import import MAX_FILE_BYTES
 
 
@@ -87,7 +89,7 @@ def render_response(response):
         report = response['report']
         st.text(f"{report['metric']} · {report['unit']}")
         plan = trace['plan']
-        periods = ', '.join(f"[{p['start']}, {p['end_exclusive']})" for p in plan['periods'])
+        periods = ', '.join(format_period(p) for p in plan['periods'])
         st.text(f'Периоды · {periods}')
         if plan['filters']:
             filters = ', '.join(f"{f['field_id']} = {f['value']}" for f in plan['filters'])
@@ -95,6 +97,14 @@ def render_response(response):
         st.dataframe(report['rows'], hide_index=True, column_config={
             column['key']: column['label'] for column in report['columns']
         })
+        turn_id = trace['turn_id']
+        with st.expander('График и HTML-отчёт'):
+            st.plotly_chart(build_chart(response), key=f'chart_{turn_id}')
+            if st.button('Подготовить HTML', key=f'prepare_{turn_id}'):
+                st.session_state.html_report = (turn_id, render_report(response))
+            prepared = st.session_state.get('html_report')
+            if prepared and prepared[0] == turn_id:
+                st.download_button('Скачать HTML', prepared[1], 'bank-report.html', 'text/html', key=f'html_{turn_id}')
     elif status == 'clarification':
         st.warning(response['message'])
     else:

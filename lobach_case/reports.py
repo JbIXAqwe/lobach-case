@@ -1,5 +1,8 @@
 
+"""Tables, charts and HTML reports built from calculated agent responses."""
+
 import json
+from dataclasses import asdict
 from html import escape
 from pathlib import Path
 
@@ -7,16 +10,23 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 
+from agent.contracts import ReportResponse
+from .report_export import format_period
 
 SCENARIO_NAMES = {
     "comparison": "Сравнение периодов",
     "trend": "Динамика по месяцам",
-    "structure": "Структура по валютам",
+    "structure": "Структура",
 }
 
 
-def get_report(result: dict) -> dict:
+def _payload(result: ReportResponse | dict) -> dict:
+    return asdict(result) if isinstance(result, ReportResponse) else result
+
+
+def get_report(result: ReportResponse | dict) -> dict:
     """Получение успешного отчёта агента."""
+    result = _payload(result)
     if result.get("status") != "ok":
         raise ValueError(
             "Нельзя построить отчёт: запрос не выполнен."
@@ -33,7 +43,7 @@ def get_report(result: dict) -> dict:
     return report
 
 
-def build_table(result: dict) -> pd.DataFrame:
+def build_table(result: ReportResponse | dict) -> pd.DataFrame:
     """Преобразование результата агента в таблицу."""
     report = get_report(result)
 
@@ -43,7 +53,14 @@ def build_table(result: dict) -> pd.DataFrame:
     )
 
 
-def build_chart(result: dict) -> go.Figure:
+def _label_name(report: dict) -> str:
+    for column in report.get("columns", ()):
+        if column["key"] == "label":
+            return column["label"]
+    return "Валюта" if report["scenario"] == "structure" else "Период"
+
+
+def build_chart(result: ReportResponse | dict) -> go.Figure:
     """Построение графика по типу отчёта."""
     report = get_report(result)
     table = build_table(result)
@@ -52,18 +69,15 @@ def build_chart(result: dict) -> go.Figure:
     metric = report["metric"]
     unit = report["unit"]
 
-    title = f"{SCENARIO_NAMES[scenario]}: {metric}"
+    title = f"{SCENARIO_NAMES[scenario]} · {escape(metric)}"
 
     labels = {
-        "label": (
-            "Валюта"
-            if scenario == "structure"
-            else "Период"
-        ),
-        "value": f"{metric}, {unit}",
+        "label": escape(_label_name(report)),
+        "value": f"{escape(metric)}, {escape(unit)}",
     }
 
-    if scenario == "comparison":
+    pie = scenario == "structure" and table["value"].ge(0).all() and table["value"].gt(0).any()
+    if scenario == "comparison" or (scenario == "structure" and not pie):
         figure = px.bar(
             table,
             x="label",
@@ -97,7 +111,7 @@ def build_chart(result: dict) -> go.Figure:
             textinfo="label+value",
             hovertemplate=(
                 "%{label}: %{value} "
-                + unit
+                + escape(unit)
                 + "<extra></extra>"
             ),
         )
@@ -137,7 +151,7 @@ def build_chart(result: dict) -> go.Figure:
         ),
     )
 
-    if scenario == "comparison":
+    if scenario == "comparison" or (scenario == "structure" and not pie):
         figure.update_traces(
             marker_color="#60DFB4",
             textposition="outside",
@@ -155,7 +169,7 @@ def build_chart(result: dict) -> go.Figure:
             ),
         )
 
-    if scenario != "structure":
+    if not pie:
         figure.update_xaxes(
             type="category",
             gridcolor="#364C57",
@@ -174,36 +188,30 @@ def build_chart(result: dict) -> go.Figure:
 
 
 
-def save_report(
-    result: dict,
-    output_path: str | Path,
-) -> Path:
-    """Сохранение самостоятельного HTML-отчёта."""
+def render_report(result: ReportResponse | dict) -> str:
+    """Build an HTML document with the graph, table, filters and trace."""
+    result = _payload(result)
     report = get_report(result)
     table = build_table(result)
     figure = build_chart(result)
 
-    output_path = Path(output_path)
-    output_path.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
     scenario = SCENARIO_NAMES[report["scenario"]]
     metric = report["metric"]
     unit = report["unit"]
-    periods = ", ".join(report["periods"])
-    currency = report["currency"] or "Все валюты"
+    trace_data = result.get("trace", {})
+    plan = trace_data.get("plan")
+    if isinstance(plan, dict) and "periods" in plan and "filters" in plan:
+        periods = ", ".join(format_period(period) for period in plan["periods"])
+        filters = ", ".join(f"{item['field_id']} = {item['value']}" for item in plan["filters"]) or "Без фильтров"
+    else:
+        periods = ", ".join(report["periods"])
+        filters = report["currency"] or "Все валюты"
 
     title = escape(f"{scenario}: {metric}")
 
     table = table.rename(
         columns={
-            "label": (
-                "Валюта"
-                if report["scenario"] == "structure"
-                else "Период"
-            ),
+            "label": _label_name(report),
             "value": f"Значение, {unit}",
         }
     )
@@ -220,18 +228,19 @@ def save_report(
 
     trace = escape(
         json.dumps(
-            result.get("trace", {}),
+            trace_data,
             ensure_ascii=False,
             indent=2,
             default=str,
         )
     )
 
-    html = f"""
+    return f"""\
     <!DOCTYPE html>
     <html lang="ru">
     <head>
         <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>{title}</title>
         <style>
             body {{
@@ -309,7 +318,7 @@ def save_report(
 
         <p>Метрика: {escape(metric)}</p>
         <p>Запрошенный период: {escape(periods)}</p>
-        <p>Фильтр: {escape(currency)}</p>
+        <p>Фильтр: {escape(filters)}</p>
         <p>Единицы: {escape(unit)}</p>
 
         <h2>График</h2>
@@ -326,9 +335,11 @@ def save_report(
     </html>
     """
 
-    output_path.write_text(
-        html,
-        encoding="utf-8",
-    )
 
+def save_report(result: ReportResponse | dict, output_path: str | Path) -> Path:
+    """Save a standalone report with its interactive chart."""
+    html = render_report(result)
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(html, encoding="utf-8")
     return output_path

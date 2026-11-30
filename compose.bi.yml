@@ -1,0 +1,46 @@
+name: lobach-bi
+services:
+  source:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: bank_demo
+      POSTGRES_PASSWORD: ${BANK_BI_POSTGRES_PASSWORD:?Run python -m generate_dashboard}
+      BANK_BI_READER_PASSWORD: ${BANK_BI_READER_PASSWORD:?Run python -m generate_dashboard}
+    volumes:
+      - bank_source:/var/lib/postgresql/data
+      - ./bi/init.sql:/docker-entrypoint-initdb.d/10-bank.sql:ro
+      - ./.bank-bi/balances.csv:/demo/balances.csv:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d bank_demo"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  superset:
+    build:
+      context: ./bi
+      args:
+        BI_PYPI_INDEX: ${BANK_BI_PYPI_INDEX:-https://pypi.org/simple}
+    depends_on:
+      source:
+        condition: service_healthy
+    environment:
+      SUPERSET_CONFIG_PATH: /demo/superset_config.py
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?Run python -m generate_dashboard}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:?Run python -m generate_dashboard}
+    ports:
+      - "127.0.0.1:${BANK_BI_PORT:-8088}:8088"
+    volumes:
+      - superset_data:/app/superset_home
+      - ./bi/superset_config.py:/demo/superset_config.py:ro
+      - ./.bank-bi/bank-dashboard.zip:/demo/bank-dashboard.zip:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        superset db upgrade
+        superset fab list-users | grep -q 'bankadmin' || superset fab create-admin --username bankadmin --firstname Bank --lastname Demo --email bank-demo@example.invalid --password "$${SUPERSET_ADMIN_PASSWORD}"
+        superset init
+        superset import-dashboards -p /demo/bank-dashboard.zip -u bankadmin
+        exec gunicorn --bind 0.0.0.0:8088 --workers 2 --timeout 60 'superset.app:create_app()'
+volumes:
+  bank_source:
+  superset_data:
