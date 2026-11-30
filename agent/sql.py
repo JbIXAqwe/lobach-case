@@ -230,7 +230,9 @@ def execute_report(db: sqlite3.Connection, prepared: PreparedReport, *, deadline
 
     records: list[dict[str, Scalar]] = []
     for label, value, *metadata in rows:
-        if label is None or type(value) not in (int, float):
+        if prepared.label_kind == 'boolean' and type(label) is int and label in (0, 1):
+            label = bool(label)
+        if not _valid_value(prepared.label_kind, label) or type(value) not in (int, float):
             raise PortError('invalid_data')
         if isinstance(value, float) and not math.isfinite(value):
             raise PortError('invalid_data')
