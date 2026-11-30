@@ -102,16 +102,76 @@ def build_chart(result: dict) -> go.Figure:
             ),
         )
 
+
     figure.update_layout(
-        template="plotly_white",
+        template="plotly_dark",
         title_x=0.5,
+        paper_bgcolor="#20313C",
+        plot_bgcolor="#20313C",
+        font=dict(
+            family="Inter, Arial, sans-serif",
+            color="#EEF6F4",
+            size=13,
+        ),
+        title=dict(
+            font=dict(
+                size=20,
+                color="#EEF6F4",
+            ),
+        ),
+        colorway=[
+            "#60DFB4",
+            "#7BADEC",
+            "#F2C879",
+        ],
+        margin=dict(
+            l=45,
+            r=30,
+            t=70,
+            b=55,
+        ),
+        hoverlabel=dict(
+            bgcolor="#253844",
+            font_color="#EEF6F4",
+            bordercolor="#60DFB4",
+        ),
     )
 
+    if scenario == "comparison":
+        figure.update_traces(
+            marker_color="#60DFB4",
+            textposition="outside",
+        )
+
+    elif scenario == "trend":
+        figure.update_traces(
+            line=dict(
+                color="#60DFB4",
+                width=3,
+            ),
+            marker=dict(
+                color="#60DFB4",
+                size=8,
+            ),
+        )
+
     if scenario != "structure":
-        figure.update_xaxes(type="category")
-        figure.update_yaxes(rangemode="tozero")
+        figure.update_xaxes(
+            type="category",
+            gridcolor="#364C57",
+            linecolor="#364C57",
+            tickfont=dict(color="#9EB2BC"),
+        )
+
+        figure.update_yaxes(
+            rangemode="tozero",
+            gridcolor="#364C57",
+            linecolor="#364C57",
+            tickfont=dict(color="#9EB2BC"),
+        )
 
     return figure
+
 
 
 def save_report(
@@ -175,31 +235,72 @@ def save_report(
         <title>{title}</title>
         <style>
             body {{
-                font-family: Arial, sans-serif;
+                font-family: Inter, Arial, sans-serif;
                 max-width: 1100px;
                 margin: 40px auto;
-                padding: 20px;
-                color: #1e293b;
-                background: #f8fafc;
+                padding: 24px;
+                background: #14232D;
+                color: #EEF6F4;
+            }}
+            h1, h2 {{
+                color: #EEF6F4;
+            }}
+            h1 {{
+                font-size: 32px;
+                margin-bottom: 24px;
+            }}
+            h2 {{
+                font-size: 20px;
+                margin-top: 28px;
+            }}
+            p {{
+                color: #9EB2BC;
+                line-height: 1.6;
             }}
             table {{
                 width: 100%;
                 border-collapse: collapse;
-                background: white;
+                background: #20313C;
+                border-radius: 12px;
+                overflow: hidden;
             }}
             th, td {{
-                border: 1px solid #cbd5e1;
-                padding: 12px;
+                border-bottom: 1px solid #364C57;
+                padding: 14px;
                 text-align: left;
+                color: #EEF6F4;
             }}
             th {{
-                background: #e2e8f0;
+                background: #253844;
+                color: #60DFB4;
+                font-weight: 600;
+            }}
+            tr:hover td {{
+                background: #253844;
+            }}
+            details {{
+                margin-top: 24px;
+                padding: 20px;
+                border-radius: 12px;
+                background: #20313C;
+            }}
+            summary {{
+                color: #60DFB4;
+                cursor: pointer;
+                font-weight: 600;
             }}
             pre {{
                 white-space: pre-wrap;
                 overflow-wrap: anywhere;
-                background: #e2e8f0;
+                background: #0B2028;
+                color: #CCF592;
                 padding: 20px;
+                border-radius: 8px;
+                overflow-x: auto;
+            }}
+            .plotly-graph-div {{
+                border-radius: 12px;
+                overflow: hidden;
             }}
         </style>
     </head>
