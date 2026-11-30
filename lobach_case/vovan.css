@@ -147,9 +147,23 @@ body:has(.st-key-v-grid) .block-container { max-width: none; padding: 0; }
 .v-table th { font-weight: 600; color: var(--v-muted); background: var(--v-paper); }
 .st-key-v-compose { padding-top: 12px; }
 .st-key-v-compose [data-testid="stChatInput"] {
-  background: white; padding: 5px 9px; border: 1px solid var(--v-line); border-radius: 13px;
+  background: var(--v-forest-2);
+  padding: 5px 9px;
+  border: 1px solid var(--v-line);
+  border-radius: 13px;
 }
-.st-key-v-compose textarea { font-size: 14px; }
+.st-key-v-compose [data-testid="stChatInput"] > div:has(textarea) {
+  background: var(--v-forest-2);
+}
+.st-key-v-compose [data-testid="stChatInput"] textarea {
+  background: transparent;
+  color: white;
+  font-size: 14px;
+}
+.st-key-v-compose [data-testid="stChatInput"] textarea::placeholder {
+  color: var(--v-sage);
+  opacity: 1;
+}
 .st-key-v-compose [data-testid="stChatInputSubmitButton"] {
   border-radius: 10px; color: white; background: var(--v-forest) center / 17px no-repeat var(--v-send); width: 36px; height: 36px;
 }
