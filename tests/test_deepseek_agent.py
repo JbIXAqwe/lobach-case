@@ -11,11 +11,12 @@ from unittest.mock import patch
 
 from agent.__main__ import CHECK_QUESTION, main
 from agent.contracts import (
-    AgentRequest, AnalysisPlan, DatasetCatalog, DatasetRef, FieldSpec, Filter, MetricSpec,
-    Option, Period, PlanningInput, PortError, ReadQuery,
+    AgentRequest, AnalysisPlan, ClarificationNeeded, DatasetCatalog, DatasetRef, FieldSpec, Filter,
+    MetricSpec, Option, Period, PlanningInput, PortError, ReadQuery, UnsupportedRequest,
 )
 from agent.demo import DEMO_CATALOG, DemoConversationStore, DemoDataGateway
 from agent.llm import DeepSeekAdapter, ModelError
+from agent.planning_prompt import SYSTEM_PROMPT
 from agent.service import BankDataAgent
 from agent.sql import execute_report, prepare_report
 from lobach_case.data import seed_database
@@ -267,11 +268,24 @@ class DeepSeekAdapterTests(unittest.TestCase):
         self.assertEqual(kwargs['headers']['Authorization'], 'Bearer env-key')
         body = json.loads(kwargs['body'])
         self.assertEqual(body['model'], 'deepseek-v4-pro')
+        self.assertEqual(body['messages'][0], {'role': 'system', 'content': SYSTEM_PROMPT})
+        self.assertEqual(body['messages'][1]['role'], 'user')
+        self.assertEqual(json.loads(body['messages'][1]['content'])['question'], self.request.question)
         self.assertEqual(body['response_format'], {'type': 'json_object'})
         self.assertEqual(body['thinking'], {'type': 'disabled'})
         self.assertNotIn('env-key', kwargs['body'].decode())
         self.assertEqual(result.decision.fields, ('period',))
         self.assertEqual(result.usage.output_tokens, 24)
+
+    def test_system_prompt_examples_match_the_planning_contract(self):
+        adapter = DeepSeekAdapter(api_key='test-key')
+        examples = [json.loads(line) for line in SYSTEM_PROMPT.splitlines() if line.startswith('{')]
+        self.assertEqual([example['kind'] for example in examples], ['plan', 'clarification', 'refused'])
+        types = (AnalysisPlan, ClarificationNeeded, UnsupportedRequest)
+        with patch.object(adapter, '_complete', side_effect=[completion(example) for example in examples]):
+            for expected_type in types:
+                outcome = adapter.plan(self.request, deadline=monotonic() + 5)
+                self.assertIsInstance(outcome.decision, expected_type)
 
     def test_tokenlavka_uses_its_host_path_and_model(self):
         with patch.dict('os.environ', {'DEEPSEEK_API_KEY': 'test-token', 'DEEPSEEK_MODEL': 'deepseek-v4.1-flash',
