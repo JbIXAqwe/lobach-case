@@ -1,13 +1,15 @@
 import json
 import sqlite3
 import unittest
-from contextlib import closing
+from contextlib import closing, redirect_stderr, redirect_stdout
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from unittest.mock import patch
 
+from agent.__main__ import CHECK_QUESTION, main
 from agent.contracts import (
     AgentRequest, AnalysisPlan, DatasetCatalog, DatasetRef, FieldSpec, Filter, MetricSpec,
     Option, Period, PlanningInput, PortError, ReadQuery,
@@ -121,6 +123,36 @@ class DeepSeekAgentTests(unittest.TestCase):
         self.assertEqual(self.ask(user='other').code, 'not_found')
         self.provider.assert_not_called()
 
+    def test_new_dataset_revision_drops_previous_and_pending_plans(self):
+        clarification = {'kind': 'clarification', 'fields': ['period'], 'plan': plan('trend', [])}
+        self.provider.side_effect = [
+            completion({'kind': 'plan', 'plan': plan('trend', [period('2026-01-01', '2027-01-01')])}),
+            completion(clarification),
+            completion(clarification),
+        ]
+        self.assertEqual(self.ask().status, 'ok')
+        self.assertEqual(self.ask(turn='t2').status, 'clarification')
+        revised_catalog = replace(DEMO_CATALOG, ref=DatasetRef('demo', '2'))
+        with patch.object(self.gateway, 'get_catalog', return_value=revised_catalog):
+            result = self.ask(turn='t3')
+
+        self.assertEqual(result.status, 'clarification')
+        self.assertEqual(result.trace.dataset, revised_catalog.ref)
+        planning_input = self.provider.call_args.args[0]
+        self.assertIsNone(planning_input.previous_plan)
+        self.assertIsNone(planning_input.pending_plan)
+
+    def test_model_timeout_records_usage_and_skips_sql(self):
+        self.provider.side_effect = TimeoutError
+        with patch.object(self.gateway, 'open_reader') as reader:
+            result = self.ask()
+
+        self.assertEqual(result.code, 'deadline_exceeded')
+        self.assertEqual(result.trace.llm.calls, 1)
+        self.assertIn(('plan', 'error'), [(step.stage, step.status) for step in result.trace.steps])
+        self.assertIsNone(result.trace.query)
+        reader.assert_not_called()
+
     def test_query_guard_rejects_writes_on_a_writable_synthetic_connection(self):
         prepared = prepare_report(DEMO_CATALOG, AnalysisPlan(
             scenario='trend', metric_id='assets', periods=(Period('2026-01-01', '2027-01-01'),),
@@ -158,6 +190,47 @@ class DeepSeekAgentTests(unittest.TestCase):
             with self.assertRaises(PortError) as error:
                 execute_report(connection, prepared, deadline=monotonic() + 3)
         self.assertEqual(error.exception.code, 'invalid_data')
+
+    def test_structure_validates_labels_against_the_catalog(self):
+        catalog = DatasetCatalog(
+            DatasetRef('accounts', '1'), 'Счета', 'accounts',
+            (FieldSpec(Option('period', 'Месяц'), 'period', 'month'),
+             FieldSpec(Option('open', 'Открыт'), 'is_open', 'boolean', groupable=True)),
+            (MetricSpec(Option('count', 'Счета'), 'count_rows', 'шт.'),),
+        )
+        prepared = prepare_report(catalog, AnalysisPlan(
+            scenario='structure', metric_id='count', dimension_id='open',
+            periods=(Period('2026-01-01', '2026-02-01'),),
+        ))
+        with closing(sqlite3.connect(':memory:')) as connection:
+            connection.execute('CREATE TABLE accounts (period TEXT, is_open INTEGER)')
+            connection.executemany('INSERT INTO accounts VALUES (?, ?)', [('2026-01', 0), ('2026-01', 1)])
+            report = execute_report(connection, prepared, deadline=monotonic() + 3)
+            self.assertIs(report.rows[0]['label'], False)
+            self.assertIs(report.rows[1]['label'], True)
+            connection.execute('INSERT INTO accounts VALUES (?, ?)', ('2026-01', 'unknown'))
+            with self.assertRaises(PortError) as error:
+                execute_report(connection, prepared, deadline=monotonic() + 3)
+            self.assertEqual(error.exception.code, 'invalid_data')
+
+
+class DeepSeekCheckTests(unittest.TestCase):
+    def test_check_requires_reference_totals_and_provider_usage(self):
+        periods = [period('2026-01-01', '2026-02-01'), period('2026-06-01', '2026-07-01')]
+        good = completion({'kind': 'plan', 'plan': plan('comparison', periods)})
+        wrong = completion({'kind': 'plan', 'plan': plan('comparison', periods, metric='liabilities')})
+        no_usage = {key: value for key, value in good.items() if key != 'usage'}
+
+        for payload, expected in ((good, 0), (wrong, 1), (no_usage, 1)):
+            with self.subTest(expected=expected, payload=payload), \
+                    patch.dict('os.environ', {'DEEPSEEK_API_KEY': 'test-key'}), \
+                    patch('sys.argv', ['agent', '--check']), \
+                    patch.object(DeepSeekAdapter, '_complete', return_value=payload) as provider, \
+                    redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()):
+                self.assertEqual(main(), expected)
+                provider.assert_called_once()
+                self.assertEqual(provider.call_args.args[0].question, CHECK_QUESTION)
+                self.assertEqual(json.loads(output.getvalue())['status'], 'ok')
 
 
 class DeepSeekAdapterTests(unittest.TestCase):
