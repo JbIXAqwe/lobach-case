@@ -10,7 +10,7 @@
 
 | Участник | Ветка | Задание |
 | --- | --- | --- |
-| `JbIXAqwe` | `feature/agent` | [Контракт, агентское ядро и SQL](https://github.com/JbIXAqwe/lobach-case/blob/feature/agent/assignments/agent.md) |
+| `JbIXAqwe` | `feature/jbixa` | [Контракт, агентское ядро и SQL](https://github.com/JbIXAqwe/lobach-case/blob/feature/jbixa/assignments/agent.md) |
 | `divanpo` | `feature/divanpo` | [Импорт, данные, чат и история диалогов](https://github.com/JbIXAqwe/lobach-case/blob/feature/divanpo/assignments/divanpo.md) |
 | `aleksander-ladilov` | `feature/aleksander-ladilov` | [Эталоны и приёмочные тесты](https://github.com/JbIXAqwe/lobach-case/blob/feature/aleksander-ladilov/assignments/aleksander-ladilov.md) |
 | `Ivan-Sysorin` | `feature/ivan-sysorin` | [Отчёты, графики и BI](https://github.com/JbIXAqwe/lobach-case/blob/feature/ivan-sysorin/assignments/ivan-sysorin.md) |
