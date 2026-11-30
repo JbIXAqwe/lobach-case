@@ -8,11 +8,12 @@ import re
 import sqlite3
 from collections import Counter
 from contextlib import closing
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 from openpyxl import load_workbook
+from openpyxl.styles.numbers import is_datetime
 from openpyxl.utils.exceptions import InvalidFileException
 from xml.etree.ElementTree import ParseError
 
@@ -21,6 +22,7 @@ MAX_COLUMNS = 100
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_UNPACKED_BYTES = 100 * 1024 * 1024
 BALANCE_FIELDS = ('period', 'metric', 'currency', 'amount_rub_m')
+_MONTH = re.compile(r'[1-9][0-9]{3}-(0[1-9]|1[0-2])')
 
 
 def _kind(value):
@@ -43,6 +45,17 @@ def _kind(value):
 
 def _identifier(name):
     return '"' + name.replace('"', '""') + '"'
+
+
+def _calendar_kind(values):
+    if values and all(_MONTH.fullmatch(value) for value in values):
+        return 'month'
+    try:
+        if values and all(date.fromisoformat(value).isoformat() == value for value in values):
+            return 'date'
+    except ValueError:
+        pass
+    return None
 
 
 def inspect_xlsx(source: Path, *, sheet: str | None = None, balances: bool = False) -> dict:
@@ -76,10 +89,15 @@ def inspect_xlsx(source: Path, *, sheet: str | None = None, balances: bool = Fal
             for index, cells in enumerate(worksheet.iter_rows(), 1):
                 if index > MAX_ROWS + 1 or len(cells) > MAX_COLUMNS:
                     raise ValueError('Превышен лимит строк или столбцов.')
+                values = []
                 for column, cell in enumerate(cells, 1):
                     if cell.data_type in ('f', 'e'):
                         issue('unsupported_cell', 'Формулы и ошибки Excel не поддерживаются.', row=index, column=column)
-                raw.append(tuple(cell.value for cell in cells))
+                    value = cell.value
+                    if isinstance(value, datetime) and value.time() == time.min and is_datetime(cell.number_format) == 'date':
+                        value = value.date()
+                    values.append(value)
+                raw.append(tuple(values))
         finally:
             workbook.close()
     except (OSError, ValueError, BadZipFile, InvalidFileException, ParseError, KeyError, IndexError, TypeError) as error:
@@ -116,7 +134,12 @@ def inspect_xlsx(source: Path, *, sheet: str | None = None, balances: bool = Fal
             inferred = next(iter(kinds))
         else:
             inferred = 'mixed' if kinds else 'unknown'
-        report['columns'].append({'name': name, 'type': inferred, 'types': dict(counts), 'missing': missing})
+        profile = {'name': name, 'type': inferred, 'types': dict(counts), 'missing': missing}
+        if inferred == 'text' and not missing:
+            calendar_kind = _calendar_kind([row[column] for _, row in rows])
+            if calendar_kind:
+                profile['calendar_kind'] = calendar_kind
+        report['columns'].append(profile)
         if missing:
             issue('missing_values', f'Пропуски в столбце {name}: {missing}.', column=name, count=missing)
         if inferred in ('mixed', 'invalid') or 'invalid' in kinds:
@@ -134,7 +157,7 @@ def inspect_xlsx(source: Path, *, sheet: str | None = None, balances: bool = Fal
         for index, row in rows:
             record = dict(zip(headers, row))
             period, metric, currency, amount = (record[field] for field in BALANCE_FIELDS)
-            valid_period = isinstance(period, str) and re.fullmatch(r'[1-9]\d{3}-(0[1-9]|1[0-2])', period)
+            valid_period = isinstance(period, str) and _MONTH.fullmatch(period)
             valid_metric = metric in ('assets', 'liabilities')
             valid_currency = currency in ('RUB', 'USD', 'EUR')
             if not (valid_period and valid_metric and valid_currency and type(amount) is int and 0 <= amount <= 2**63 - 1):

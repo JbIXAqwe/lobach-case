@@ -2,6 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic
@@ -112,12 +113,12 @@ class ConversationStoreTests(unittest.TestCase):
         self.assert_code('deadline_exceeded', self.save, deadline=monotonic()-1)
 
     def test_transaction_rolls_back_and_corruption_is_reported(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("CREATE TRIGGER reject_update BEFORE UPDATE ON chats BEGIN SELECT RAISE(ABORT,'test'); END")
         self.assert_code('history_unavailable', self.save)
         self.assertEqual(self.store.history('alice', self.chat, deadline=deadline()), ())
         self.assertEqual(self.store.load('alice', self.chat, deadline=deadline()).revision, 0)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('DROP TRIGGER reject_update')
             db.execute("UPDATE chats SET state='not JSON'")
         self.assert_code('history_unavailable', self.store.load, 'alice', self.chat, deadline=deadline())

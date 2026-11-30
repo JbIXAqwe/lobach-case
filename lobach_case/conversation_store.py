@@ -5,7 +5,9 @@ import json
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, fields, replace
+from hashlib import sha256
 from pathlib import Path
+from secrets import token_urlsafe
 from time import monotonic
 from uuid import uuid4
 
@@ -23,6 +25,7 @@ _TYPES = {cls.__name__: cls for cls in (
     Period, ReadQuery, Report, ReportColumn, ReportResponse, TraceStep,
 )}
 _RESPONSES = (ReportResponse, ClarificationResponse, FailureResponse)
+_DEFAULT_TITLE = 'Новый чат'
 
 
 def _encode(value):
@@ -112,6 +115,9 @@ class SQLiteConversationStore:
         try:
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute('PRAGMA foreign_keys=ON')
+                db.execute('''CREATE TABLE IF NOT EXISTS web_profiles (
+                    id TEXT PRIMARY KEY, access_hash TEXT NOT NULL UNIQUE
+                )''')
                 db.execute('''CREATE TABLE IF NOT EXISTS chats (
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL,
                     revision INTEGER NOT NULL, state TEXT NOT NULL
@@ -150,7 +156,24 @@ class SQLiteConversationStore:
             raise PortError('not_found')
         return row
 
-    def create_chat(self, user_id: str, *, deadline: float, title: str = 'Новый чат') -> ChatCard:
+    def create_profile(self, *, deadline: float) -> tuple[str, str]:
+        user_id, key = uuid4().hex, token_urlsafe(32)
+        with self._connect(deadline) as db, db:
+            db.execute('INSERT INTO web_profiles VALUES (?, ?)', (user_id, sha256(key.encode()).hexdigest()))
+            _remaining(deadline)
+        return user_id, key
+
+    def authenticate(self, key: str, *, deadline: float) -> str | None:
+        key = key.strip()
+        if len(key) != 43:
+            return None
+        with self._connect(deadline) as db:
+            row = db.execute('SELECT id FROM web_profiles WHERE access_hash=?',
+                             (sha256(key.encode()).hexdigest(),)).fetchone()
+            _remaining(deadline)
+        return row['id'] if row else None
+
+    def create_chat(self, user_id: str, *, deadline: float, title: str = _DEFAULT_TITLE) -> ChatCard:
         _identity(user_id)
         if not isinstance(title, str) or not title.strip() or len(title) > 200:
             raise PortError('invalid_input')
@@ -213,7 +236,10 @@ class SQLiteConversationStore:
                 raise PortError('history_unavailable') from None
             db.execute('INSERT INTO turns(chat_id,turn_id,request,response) VALUES (?,?,?,?)',
                        (request.conversation_id, request.turn_id, payload[0], payload[1]))
-            db.execute('UPDATE chats SET revision=?,state=? WHERE id=? AND owner=?',
-                       (updated.revision, payload[2], request.conversation_id, user_id))
+            title = chat['title']
+            if state.revision == 0 and title == _DEFAULT_TITLE:
+                title = ' '.join(request.question.split())[:60] or title
+            db.execute('UPDATE chats SET revision=?,state=?,title=? WHERE id=? AND owner=?',
+                       (updated.revision, payload[2], title, request.conversation_id, user_id))
             _remaining(deadline)
         return response

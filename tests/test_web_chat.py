@@ -1,0 +1,69 @@
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+from unittest.mock import patch
+
+import pytest
+
+from agent.contracts import AgentRequest, PortError
+from agent.service import BankDataAgent
+from lobach_case.conversation_store import SQLiteConversationStore
+from lobach_case.dataset_catalog import SQLiteDataGateway
+from lobach_case.local_planner import LocalPlanner
+
+
+def test_conversation_store_authorizes_replays_and_rejects_stale_writes(tmp_path):
+    store = SQLiteConversationStore(tmp_path / 'chat.sqlite3')
+    deadline = monotonic() + 5
+    user_id, key = store.create_profile(deadline=deadline)
+    other_id, other_key = store.create_profile(deadline=deadline)
+    chat_id = store.create_chat(user_id, deadline=deadline).conversation_id
+    gateway = SQLiteDataGateway(tmp_path / 'data')
+    dataset = gateway.create_demo(user_id, deadline=deadline)
+    request = AgentRequest(chat_id, 'turn', dataset.id, 'Сравни активы за 2026-01 и 2026-06')
+    initial = store.load(user_id, chat_id, deadline=deadline)
+    reply = BankDataAgent(LocalPlanner(), gateway, store).ask(request, user_id=user_id)
+    assert reply.status == 'ok'
+
+    reopened = SQLiteConversationStore(tmp_path / 'chat.sqlite3')
+    assert reopened.authenticate(key, deadline=deadline) == user_id
+    assert reopened.authenticate(other_key, deadline=deadline) == other_id
+    assert reopened.list_chats(other_id, deadline=deadline) == ()
+    assert reopened.save_turn(user_id, request, reply, state=initial, deadline=deadline) == reply
+    assert len(reopened.history(user_id, chat_id, deadline=deadline)) == 1
+    assert reopened.load(user_id, chat_id, deadline=deadline).revision == 1
+    for changed in (replace(request, question='Только RUB'), replace(request, turn_id='another')):
+        with pytest.raises(PortError, match='conflict'):
+            reopened.save_turn(user_id, changed, reply, state=initial, deadline=deadline)
+    with pytest.raises(PortError, match='not_found'):
+        reopened.history(other_id, chat_id, deadline=deadline)
+    with pytest.raises(PortError, match='not_found'):
+        reopened.save_turn(other_id, request, reply, state=initial, deadline=deadline)
+
+
+def test_web_chat_restores_a_pending_question_and_uses_deepseek_when_configured(monkeypatch):
+    AppTest = pytest.importorskip('streamlit.testing.v1').AppTest
+    with TemporaryDirectory() as directory:
+        monkeypatch.setenv('BANK_DATA_HOME', directory)
+        monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)
+        app_path = str(Path(__file__).resolve().parents[1] / 'web_chat.py')
+        first = AppTest.from_file(app_path).run()
+        first.button[1].click().run()
+        profile_key = first.code[0].value
+        first.button[0].click().run()
+        first.chat_input[0].set_value('Сравни активы').run()
+        assert 'два периода' in first.warning[0].value
+
+        monkeypatch.setenv('DEEPSEEK_API_KEY', 'test-key')
+        with patch('agent.llm.DeepSeekAdapter.plan', autospec=True,
+                   side_effect=lambda _, request, **kwargs: LocalPlanner().plan(request, **kwargs)) as model:
+            second = AppTest.from_file(app_path).run()
+            second.text_input[0].set_value(profile_key)
+            second.button[0].click().run()
+            assert second.warning
+            second.chat_input[0].set_value('2026-01 и 2026-06').run()
+        assert not second.exception
+        assert second.main.dataframe[0].value['value'].tolist() == [2000, 2750]
+        model.assert_called_once()
+        assert model.call_args.args[1].pending_plan.metric_id == 'assets'
