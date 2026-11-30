@@ -35,7 +35,7 @@
 
 ## Свободные задачи
 
-- [ ] **QA-02** — подготовить второй синтетический набор и проверить его подключение без правки ядра. Проверить, что свой набор доступен из другого чата, а набор другого пользователя закрыт. Для сквозной проверки нужны DATA-02 и CHAT-02.
+- [x] **QA-02** — второй набор и каталог доступа реализованы в `feature/aleksander-ladilov` (`lobach_case/datasets.py`), проверки добавлены в `tests/test_free_tasks.py`; для сквозного веб-прогона нужны DATA-02 и CHAT-02.
 
 ## Сделано
 
@@ -52,3 +52,4 @@
 - [x] **Подготовка QA-01 · `aleksander-ladilov`** — составлена матрица из 12 расчётов, 4 уточнений и 4 отказов. [Матрица](https://github.com/JbIXAqwe/lobach-case/blob/feature/aleksander-ladilov/QA_ACCEPTANCE_MATRIX.md)
 - [x] **Материалы DOC-01 · `ThePumpkinUS`** — подготовлены BRD и C4 для ревью. [BRD](https://github.com/JbIXAqwe/lobach-case/blob/feature/thepumpkinus/BRD.md), [C4](https://github.com/JbIXAqwe/lobach-case/blob/feature/thepumpkinus/C4.md)
 - [x] **Подготовка PILOT-01 · `ThePumpkinUS`** — составлены методика, форма замеров и инструкция. [Протокол](https://github.com/JbIXAqwe/lobach-case/blob/feature/thepumpkinus/PILOT.md)
+
