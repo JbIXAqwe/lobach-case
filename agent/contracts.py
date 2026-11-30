@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
+from datetime import date
 from sqlite3 import Connection
 from typing import Literal, Protocol, TypeAlias
 
@@ -46,6 +47,17 @@ class Period:
 
     start: str
     end_exclusive: str
+
+    def __post_init__(self) -> None:
+        try:
+            start = date.fromisoformat(self.start)
+            end = date.fromisoformat(self.end_exclusive)
+        except (TypeError, ValueError) as error:
+            raise ValueError('Period boundaries must be calendar dates in YYYY-MM-DD format') from error
+        if start.isoformat() != self.start or end.isoformat() != self.end_exclusive:
+            raise ValueError('Period boundaries must use YYYY-MM-DD format')
+        if start >= end:
+            raise ValueError('Period end must be after its start')
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,6 +225,13 @@ class Report:
     unit: str
     columns: tuple[ReportColumn, ...]
     rows: tuple[dict[str, Scalar], ...]
+
+    def __post_init__(self) -> None:
+        column_keys = {column.key for column in self.columns}
+        if len(column_keys) != len(self.columns):
+            raise ValueError('Report column keys must be unique')
+        if any(row.keys() != column_keys for row in self.rows):
+            raise ValueError('Each report row must match the declared column keys')
 
 
 @dataclass(frozen=True, slots=True)

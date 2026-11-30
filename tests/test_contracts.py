@@ -18,6 +18,31 @@ from agent.contracts import (
 )
 
 
+class AgentValueContractTests(unittest.TestCase):
+    def test_period_requires_canonical_dates_and_a_positive_duration(self):
+        cases = (
+            ('20260101', '2026-02-01'),
+            ('2026-02-29', '2026-03-01'),
+            ('2026-02-01', '2026-02-01'),
+            ('2026-02-01', '2026-01-01'),
+        )
+        for start, end in cases:
+            with self.subTest(start=start, end=end), self.assertRaises(ValueError):
+                Period(start, end)
+
+    def test_report_rejects_ambiguous_columns_and_mismatched_rows(self):
+        label = ReportColumn('label', 'Месяц', 'month')
+        value = ReportColumn('value', 'Активы', 'integer')
+        cases = (
+            ((label, label), ({'label': '2026-01'},)),
+            ((label, value), ({'label': '2026-01'},)),
+            ((label, value), ({'label': '2026-01', 'value': 1200, 'other': 1},)),
+        )
+        for columns, rows in cases:
+            with self.subTest(columns=columns, rows=rows), self.assertRaises(ValueError):
+                Report(scenario='trend', metric='Активы', unit='млн ₽', columns=columns, rows=rows)
+
+
 class AgentResponseContractTests(unittest.TestCase):
     def test_report_preserves_the_chat_fields_and_serializes_the_trace(self):
         period = Period('2026-01-01', '2026-02-01')
