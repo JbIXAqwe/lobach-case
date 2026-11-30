@@ -1,0 +1,82 @@
+import json
+import unittest
+from dataclasses import asdict
+
+from agent.contracts import (
+    AgentTrace,
+    AnalysisPlan,
+    ClarificationResponse,
+    DatasetRef,
+    FailureResponse,
+    Filter,
+    ModelUsage,
+    Period,
+    ReadQuery,
+    Report,
+    ReportColumn,
+    ReportResponse,
+)
+
+
+class AgentResponseContractTests(unittest.TestCase):
+    def test_report_preserves_the_chat_fields_and_serializes_the_trace(self):
+        period = Period('2026-01-01', '2026-02-01')
+        plan = AnalysisPlan(
+            scenario='trend', metric_id='assets', time_field_id='period',
+            periods=(period,), filters=(Filter('currency', 'RUB'),),
+        )
+        query = ReadQuery(
+            'SELECT period AS label, SUM(amount_rub_m) AS value FROM balances '
+            'WHERE metric = ? AND period = ? AND currency = ? GROUP BY period',
+            ('assets', '2026-01', 'RUB'),
+        )
+        response = ReportResponse(
+            report=Report(
+                scenario='trend', metric='Активы', unit='млн ₽',
+                columns=(ReportColumn('label', 'Месяц', 'month'), ReportColumn('value', 'Активы', 'integer')),
+                rows=({'label': '2026-01', 'value': 1200},),
+            ),
+            trace=AgentTrace(
+                turn_id='turn-1', elapsed_ms=30, dataset=DatasetRef('balances', '1'),
+                plan=plan, query=query, row_count=1,
+                llm=ModelUsage(calls=1, elapsed_ms=22, input_tokens=150, output_tokens=40),
+            ),
+        )
+
+        payload = json.loads(json.dumps(asdict(response), ensure_ascii=False, allow_nan=False))
+        self.assertEqual(payload['status'], 'ok')
+        self.assertEqual(payload['report']['metric'], 'Активы')
+        self.assertEqual(payload['report']['unit'], 'млн ₽')
+        self.assertEqual(payload['report']['rows'], [{'label': '2026-01', 'value': 1200}])
+        self.assertEqual(payload['trace']['plan']['periods'][0]['end_exclusive'], '2026-02-01')
+        self.assertEqual(payload['trace']['query']['parameters'], ['assets', '2026-01', 'RUB'])
+        self.assertEqual(payload['trace']['llm']['input_tokens'], 150)
+
+    def test_clarification_has_a_message_and_trace_for_the_chat(self):
+        response = ClarificationResponse(
+            message='За какой год показать динамику?', fields=('period',),
+            trace=AgentTrace(turn_id='turn-2', elapsed_ms=12),
+        )
+
+        payload = asdict(response)
+        self.assertEqual(payload['status'], 'clarification')
+        self.assertEqual(payload['fields'], ('period',))
+        self.assertTrue(payload['message'])
+        self.assertIsNone(payload['trace']['query'])
+        self.assertNotIn('report', payload)
+
+    def test_refusal_has_a_stable_code_and_no_report(self):
+        response = FailureResponse(
+            status='refused', code='unsupported_request', message='Доступны только запросы на чтение.',
+            trace=AgentTrace(turn_id='turn-3', elapsed_ms=3),
+        )
+
+        payload = asdict(response)
+        self.assertEqual(payload['status'], 'refused')
+        self.assertEqual(payload['code'], 'unsupported_request')
+        self.assertIsNone(payload['trace']['query'])
+        self.assertNotIn('report', payload)
+
+
+if __name__ == '__main__':
+    unittest.main()
