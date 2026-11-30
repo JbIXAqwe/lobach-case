@@ -10,7 +10,7 @@
 
 | Участник | Ветка | Задание |
 | --- | --- | --- |
-| `JbIXAqwe` | `feature/agent` | [Контракт, агентское ядро и SQL](https://github.com/JbIXAqwe/lobach-case/blob/feature/agent/assignments/agent.md) |
+| `JbIXAqwe` | `feature/jbixa` | [Контракт, агентское ядро и SQL](https://github.com/JbIXAqwe/lobach-case/blob/feature/jbixa/assignments/agent.md) |
 | `divanpo` | `feature/divanpo` | [Импорт, данные, чат и история диалогов](https://github.com/JbIXAqwe/lobach-case/blob/feature/divanpo/assignments/divanpo.md) |
 | `aleksander-ladilov` | `feature/aleksander-ladilov` | [Эталоны и приёмочные тесты](https://github.com/JbIXAqwe/lobach-case/blob/feature/aleksander-ladilov/assignments/aleksander-ladilov.md) |
 | `Ivan-Sysorin` | `feature/ivan-sysorin` | [Отчёты, графики и BI](https://github.com/JbIXAqwe/lobach-case/blob/feature/ivan-sysorin/assignments/ivan-sysorin.md) |
@@ -19,6 +19,6 @@
 ## Текущее состояние и границы
 
 - В `lobach_case/` работает консольный прототип на Python и SQLite. Набор из `tests/test_agent.py` проверяет 20 сценариев на разборе вопросов по правилам. Финальная приёмка проводится отдельно с работающей LLM и веб-интерфейсом.
-- `AGENT-01` согласует `agent/contracts.py` между ядром, данными и интерфейсом. До согласования смежные участники могут готовить импорт, эталоны, отчёты на данных текущего прототипа и документацию. Изменения общей сигнатуры проходят обсуждение с затронутыми участниками.
+- Контракт модулей закреплён в `agent/contracts.py` в рамках AGENT-01. Чат и отчёты получают строки и единицы из `response.report`, периоды и фильтры из `response.trace.plan`. Изменения общей сигнатуры обсуждаем с затронутыми участниками.
 - Ядро использует LLM для интерпретации и SQL для расчётов. Только утверждённые операции чтения, синтетические данные и проверенный доступ к наборам и чатам. Ключи передаются через окружение.
 - Работа идёт в личных ветках, интеграция — через PR в `develop`. Закрывая задачу, укажи в `TASKS.md` ссылку на результат и способ проверки. Базовый прогон проекта: `python -m unittest discover -s tests -v`.
